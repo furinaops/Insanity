@@ -1422,7 +1422,7 @@ Scope boundaries:
 
 ```bash
 # 1. Clone the repository
-cd /home/aarav/Insanity
+cd Insanity
 
 # 2. Build the compiler binary
 cd compiler
@@ -1471,7 +1471,7 @@ cd ..
 ## 10. Project Structure
 
 ```
-/home/aarav/Insanity/
+Insanity/
 │
 ├── insane                      # Pre-built release binary (compiler executable)
 ├── ROADMAP.md                  # Build roadmap with phases, milestones, timeline
