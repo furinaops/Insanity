@@ -1,0 +1,264 @@
+use super::ast::*;
+use super::lexer::Token;
+
+grammar<'input>(tokens: &mut super::lexer::TokenStream<'input>);
+
+pub Program: Program = {
+    <s:Stmt*> => {
+        let has_main = s.iter().any(|stmt| matches!(stmt, Stmt::Function { name, .. } if name == "main"));
+        Program { stmts: s, has_main }
+    },
+};
+
+Stmt: Stmt = {
+    <l:@L> "ini" <n:Ident> "(" ")" <b:Block> <r:@L> => Stmt::Function {
+        span: (l, r),
+        name: n,
+        body: b,
+    },
+
+    <l:@L> "var" "type" "(" <k:VarKind> ")" <b:Block> <r:@L> => Stmt::VarBlock {
+        span: (l, r),
+        kind: k,
+        vars: b.into_iter().filter_map(|s| match s {
+            Stmt::VarDecl { span, name, ty, init } => Some(VarDecl { span, name, ty, init }),
+            _ => None,
+        }).collect(),
+    },
+
+    <l:@L> "set" <n:Ident> ":" <t:Type> "=" <init:Expr> ";" <r:@L> => Stmt::VarDecl {
+        span: (l, r),
+        name: n,
+        ty: t,
+        init: Some(init),
+    },
+
+    <l:@L> "set" <n:Ident> ":" <t:Type> ";" <r:@L> => Stmt::VarDecl {
+        span: (l, r),
+        name: n,
+        ty: t,
+        init: None,
+    },
+
+    <l:@L> "print" "(" <v:CommaExprs> ")" ";" <r:@L> => Stmt::Print {
+        span: (l, r),
+        args: v,
+    },
+
+    <l:@L> "if" <c:Expr> <b:Block> "else" <s:Stmt> <r:@L> => Stmt::If {
+        span: (l, r),
+        condition: c,
+        then_block: b,
+        else_stmt: Some(Box::new(s)),
+    },
+
+    <l:@L> "if" <c:Expr> <b:Block> <r:@L> => Stmt::If {
+        span: (l, r),
+        condition: c,
+        then_block: b,
+        else_stmt: None,
+    },
+
+    <b:Block> => Stmt::Block(b),
+
+    <l:@L> "mem" "alloc" "<<" <t:Ident> ">>" <e:Expr> <u:MemSize?> ";" <r:@L> => Stmt::MemAlloc {
+        span: (l, r),
+        target: t,
+        size: e,
+        unit: u,
+    },
+
+    <l:@L> "mem" "free" "<<" <v:IdList> ">>" ";" <r:@L> => Stmt::MemFree {
+        span: (l, r),
+        priority: 0,
+        targets: v,
+    },
+
+    <l:@L> <p:Bangs> "mem" "free" "<<" <v:IdList> ">>" ";" <r:@L> => Stmt::MemFree {
+        span: (l, r),
+        priority: p,
+        targets: v,
+    },
+};
+
+IdList: Vec<String> = {
+    <e:Ident> => vec![e],
+    <mut v:IdList> "," <e:Ident> => {
+        v.push(e);
+        v
+    },
+};
+
+MemSize: MemUnit = {
+    <i:Ident> => match i.as_str() {
+        "B" => MemUnit::B,
+        "K" => MemUnit::K,
+        "M" => MemUnit::M,
+        "G" => MemUnit::G,
+        _ => MemUnit::B,
+    },
+};
+
+Bangs: u8 = {
+    "!" <b:Bangs> => b + 1,
+    "!" => 1,
+};
+
+Block: Vec<Stmt> = {
+    "{" <s:Stmt*> "}" => s,
+};
+
+VarKind: VarKind = {
+    "static" => VarKind::Static,
+    "dynamic" => VarKind::Dynamic,
+};
+
+Type: Type = {
+    <i:Ident> => match i.as_str() {
+        "int" => Type::Int,
+        "float" => Type::Float,
+        "str" => Type::Str,
+        "bool" => Type::Bool,
+        "mem" => Type::Mem,
+        "void" => Type::Void,
+        _ => Type::Void,
+    },
+    "mem" => Type::Mem,
+};
+
+Ident: String = {
+    <s:"Ident"> => match s { Token::Ident(v) => v, _ => unreachable!() },
+};
+
+CommaExprs: Vec<Expr> = {
+    <e:Expr> => vec![e],
+    <mut v:CommaExprs> "," <e:Expr> => {
+        v.push(e);
+        v
+    },
+};
+
+Expr: Expr = {
+    <e:OrExpr> => e,
+};
+
+OrExpr: Expr = {
+    <l:OrExpr> "||" <r:AndExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Or, rhs: Box::new(r) },
+    <e:AndExpr> => e,
+};
+
+AndExpr: Expr = {
+    <l:AndExpr> "&&" <r:EqExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::And, rhs: Box::new(r) },
+    <e:EqExpr> => e,
+};
+
+EqExpr: Expr = {
+    <l:EqExpr> "==" <r:CmpExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Eq, rhs: Box::new(r) },
+    <l:EqExpr> "!=" <r:CmpExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Neq, rhs: Box::new(r) },
+    <e:CmpExpr> => e,
+};
+
+CmpExpr: Expr = {
+    <l:CmpExpr> "<" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Lt, rhs: Box::new(r) },
+    <l:CmpExpr> ">" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Gt, rhs: Box::new(r) },
+    <l:CmpExpr> "<=" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Le, rhs: Box::new(r) },
+    <l:CmpExpr> ">=" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Ge, rhs: Box::new(r) },
+    <e:AddExpr> => e,
+};
+
+AddExpr: Expr = {
+    <l:AddExpr> "+" <r:MulExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Add, rhs: Box::new(r) },
+    <l:AddExpr> "-" <r:MulExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Sub, rhs: Box::new(r) },
+    <e:MulExpr> => e,
+};
+
+MulExpr: Expr = {
+    <l:MulExpr> "*" <r:UnaryExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Mul, rhs: Box::new(r) },
+    <l:MulExpr> "/" <r:UnaryExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Div, rhs: Box::new(r) },
+    <e:UnaryExpr> => e,
+};
+
+UnaryExpr: Expr = {
+    "-" <e:PrimaryExpr> => Expr::BinaryOp {
+        lhs: Box::new(Expr::IntLiteral(0)),
+        op: BinOp::Sub,
+        rhs: Box::new(e),
+    },
+    <e:PrimaryExpr> => e,
+};
+
+PrimaryExpr: Expr = {
+    <n:IntLit> => Expr::IntLiteral(n),
+    <n:FloatLit> => Expr::FloatLiteral(n),
+    <s:StrLit> => Expr::StringLiteral(s),
+    <b:BoolLit> => Expr::BoolLiteral(b),
+    <i:Ident> => Expr::Identifier(i),
+    "(" <e:Expr> ")" => e,
+};
+
+IntLit: i64 = {
+    <i:"Integer"> => match i { Token::Integer(v) => v, _ => unreachable!() },
+};
+
+FloatLit: f64 = {
+    <f:"Float"> => match f { Token::Float(v) => v, _ => unreachable!() },
+};
+
+StrLit: String = {
+    <s:"String"> => match s { Token::String(v) => v, _ => unreachable!() },
+};
+
+BoolLit: bool = {
+    <b:"Bool"> => match b { Token::Bool(v) => v, _ => unreachable!() },
+};
+
+extern {
+    type Location = usize;
+    type Error = ();
+
+    enum Token {
+        "ini" => Token::Ini,
+        "set" => Token::Set,
+        "var" => Token::Var,
+        "type" => Token::Type,
+        "static" => Token::Static,
+        "dynamic" => Token::Dynamic,
+        "mem" => Token::Mem,
+        "alloc" => Token::Alloc,
+        "free" => Token::Free,
+        "if" => Token::If,
+
+        "else" => Token::Else,
+        "print" => Token::Print,
+        "Integer" => Token::Integer(i64),
+        "Float" => Token::Float(f64),
+        "String" => Token::String(String),
+        "Bool" => Token::Bool(bool),
+        "Ident" => Token::Ident(String),
+        "<<" => Token::LShift,
+        ">>" => Token::RShift,
+        "!" => Token::Bang,
+        "=" => Token::Assign,
+        ":" => Token::Colon,
+        ";" => Token::Semicol,
+        "," => Token::Comma,
+        "(" => Token::LParen,
+        ")" => Token::RParen,
+        "{" => Token::LBrace,
+        "}" => Token::RBrace,
+        "[" => Token::LBracket,
+        "]" => Token::RBracket,
+        "==" => Token::EqEq,
+        "!=" => Token::NotEq,
+        "<" => Token::Lt,
+        ">" => Token::Gt,
+        "<=" => Token::Le,
+        ">=" => Token::Ge,
+        "+" => Token::Plus,
+        "-" => Token::Minus,
+        "*" => Token::Star,
+        "/" => Token::Slash,
+        "&&" => Token::And,
+        "||" => Token::Or,
+    }
+}

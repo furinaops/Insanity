@@ -1,0 +1,71 @@
+this is the original idea about a compiled low level language named as "Insanity". This low level language aims for the best performancelike to bare metal control with the most minimal syntax possible. Yeah this sounds "insane" but that's what i want to make it. this language main aim is minimal syntax, more priortizing than pure low level control. this language should be statically typed not dynamincally because python is dynamically typed and it is confusing. I have few ideas about the syntax or whatsoever:-
+
+``
+ini main() {
+  print("whatsoever"); //for printing the text on screen, exactly like python
+
+  var type(static) { 
+  set x{}; //to set variables
+  set y{};
+  }
+
+  if true [condition] (             //if else condition
+    [then condition triggered];
+    )
+  if else [condition] (
+    [another condition triggered];
+    )
+  else [condition]
+
+}
+``
+
+1. in this the "ini main()" initialise the project, without this it is not functionable.
+
+2. the "set x{};" and "set y{};" are the syntax declaration of variables declaration, the curly brackets would hold all types of static and dynamic values set by "var type(static) {}" or "var type(dynamic) {}" in which the variables declared inside the "{}" wrapper would be considered as either static or dynamic according to thr var type() wrapper
+
+3. the ending ";" annonation is very important to end a line because i just like and want c++ type flow
+
+4. Oh and yes the print syntax is exactly like python because i only managed to understand this
+
+5. the if else statements are exactly like c++ but it is "if true" and the condition are only written in "[]" brackets because they are handy on keyboard and the condition program is written inside "()" bracket and inside the same "[]" bracket BUT the user have to end the bracket with ";" annonation beacuse that looks good to me.
+
+
+my idea for memory allocation:-
+
+``
+ini main () {
+
+  var type(dynamic) {       //only dynamic variable type are allowed for memory allocation
+  set x{};
+  set y{};
+  }
+
+  mem alloc << x >> '100M/B/G';       //megabyte, byte and gigabyte all are supported
+  mem alloc << y >> '100M/B/G';
+
+  !mem free << all;       //To free all the memory allocation to all the variables
+  !mem free << x;      //To only free x variable
+  !mem free << x << y;   //to free x first then y after it 
+  !mem free << y << x;     //to free y first then x
+
+}
+``
+
+[Note:- I only designed this for variables only for now, beacuse actuall manual management requires time, but plan it alongside it because insanity would not have a garbage collector, it would have manual memory management]
+
+1. Here ini main () {} remains the same
+
+2. var type(dynamic) {} wrapper would remain the same
+
+3. in string "mem alloc << x >> '100M/B/G';" the mem alloc is the declaration of the memory allocation, the "<<" operators tells the compiler exactly which variable wants memory, the ">>" operator tells the compiler how many memory the variable needs in either B/M/G which stands for Byte/gigabyte/megabyte.
+
+4. All the "!mem free" strings declare memory freeing with the "<<" operator telling which variable or all variable are meant to be freed
+
+5. The "!" operator at the starting of mem free string acts as adding weight to the string which basically tells that this string/arguement/logic is very important, hence priortize it more. Furthermore the "!" operator can be used with any string as it only acts as a operator to give more priorty to the string/arguement/logic.
+
+
+
+I am thinking to only make two standard libraries for Insanity, one would be standard like iostream from c++, i mean i won't really mind if the main standard library is straight up iostream library from c++ because why reinvent the wheel when it is already made and i really like it?
+
+the second main library would be the memory management library named as just "mem". since i don't really know about manual memory management, it's your task to plan this library out  

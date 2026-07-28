@@ -1,0 +1,3 @@
+ini main() {
+    print("hello world");
+}

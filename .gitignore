@@ -1,0 +1,6 @@
+/insane
+/compiler/target/
+/compiler/std/*.o
+/std/*.o
+*.o
+*.out

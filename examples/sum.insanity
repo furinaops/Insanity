@@ -1,0 +1,5 @@
+ini main() {
+    set n: int = 100;
+    set sum: int = n * (n + 1) / 2;
+    print(sum);
+}

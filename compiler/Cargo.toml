@@ -1,0 +1,14 @@
+[package]
+name = "insanity-compiler"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+inkwell = { version = "0.9.0", features = ["llvm22-1"] }
+logos = "0.16"
+lalrpop-util = "0.23"
+thiserror = "2"
+anyhow = "1"
+
+[build-dependencies]
+lalrpop = "0.23"

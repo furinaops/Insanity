@@ -1,0 +1,17 @@
+ini main() {
+    var type(dynamic) {
+        set buf: mem;
+    }
+
+    mem alloc <<buf>> 64 B;
+
+    mem free <<buf>>;
+
+    mem alloc <<buf>> 128 K;
+
+    mem free <<all>>;
+
+    set n: int = 100;
+    set sum: int = n * (n + 1) / 2;
+    print(sum);
+}
