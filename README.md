@@ -58,6 +58,7 @@
  12. [Design Decisions and Deviations](#12-design-decisions-and-deviations)
  13. [Future Work](#13-future-work)
  14. [Documentation](#14-documentation)
+ 15. [Why Insanity Has No Custom IR](#15-why-insanity-has-no-custom-ir)
 
 ---
 
@@ -1671,6 +1672,18 @@ The `docs/` directory tracks the language, the kernel, and every library:
 | [`docs/idea.txt`](./docs/idea.txt) | Original conception notes |
 
 See also [`ROADMAP.md`](./ROADMAP.md) for the build roadmap.
+
+---
+
+## 15. Why Insanity Has No Custom IR
+
+Insanity lowers its AST **directly to LLVM IR** (via inkwell) — there is no hand-rolled intermediate representation in between. This is a deliberate design decision, not a missing feature:
+
+- **Battle-tested codegen.** LLVM is a production-grade backend used by Rust, Clang, Zig, and Swift. Reusing it means Insanity inherits mature instruction selection, register allocation, and future architecture support for free, instead of re-inventing a compiler backend.
+- **Kernel-ready freestanding output.** The compiler can emit a plain object file (`--freestanding`) that links with `ld` and a custom linker script — this is exactly how the x86-64 kernel in `docs/KERNEL.md` is built and booted (GRUB multiboot2 + QEMU PVH).
+- **Inspectable and debuggable.** LLVM IR is a real, readable format: `insane emit-ir <file>` dumps exactly what machine code will be produced, which is invaluable when debugging a kernel with no OS underneath.
+
+The trade-off is accepted knowingly: a custom IR is only justified when you need target-independent, multi-pass optimizations designed in-house, or when rewriting the compiler in Insanity itself (self-hosting). At that point the IR would be a data structure *inside* Insanity — but for writing kernels, LLVM IR as a backend is fully sufficient.
 
 ---
 
