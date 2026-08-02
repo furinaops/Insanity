@@ -1,0 +1,6 @@
+// RISC-V Architecture
+// TODO: needs RISC-V-specific asm
+
+fun halt(): void {
+    asm("wfi");
+}

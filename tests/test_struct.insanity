@@ -1,0 +1,20 @@
+struct fb_info {
+    address: *u8;
+    width: u32;
+    height: u32;
+    pitch: u32;
+    bpp: u8;
+}
+
+fun _start(): void {
+    set fb: fb_info;
+
+    set w: u32 = 800;
+    fb.width = w;
+    fb.height = 600;
+
+    set ptr: *fb_info = &fb;
+    ptr.width = 1280;
+
+    set h: u32 = ptr.height;
+}

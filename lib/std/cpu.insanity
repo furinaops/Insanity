@@ -1,0 +1,101 @@
+// CPU control
+
+fun halt(): void {
+    asm("hlt");
+}
+
+fun pause(): void {
+    asm("pause");
+}
+
+fun cli(): void {
+    asm("cli");
+}
+
+fun sti(): void {
+    asm("sti");
+}
+
+fun nop(): void {
+    asm("nop");
+}
+
+// --- Control registers ---
+
+fun read_cr0(): u64 {
+    set val: u64 = 0;
+    asm volatile("mov %cr0, %0" : "={rax}" (val));
+    return val;
+}
+
+fun write_cr0(val: u64): void {
+    asm volatile("mov %0, %cr0" : : "{rax}" (val));
+}
+
+fun read_cr2(): u64 {
+    set val: u64 = 0;
+    asm volatile("mov %cr2, %0" : "={rax}" (val));
+    return val;
+}
+
+fun read_cr3(): u64 {
+    set val: u64 = 0;
+    asm volatile("mov %cr3, %0" : "={rax}" (val));
+    return val;
+}
+
+fun write_cr3(val: u64): void {
+    asm volatile("mov %0, %cr3" : : "{rax}" (val));
+}
+
+fun read_cr4(): u64 {
+    set val: u64 = 0;
+    asm volatile("mov %cr4, %0" : "={rax}" (val));
+    return val;
+}
+
+fun write_cr4(val: u64): void {
+    asm volatile("mov %0, %cr4" : : "{rax}" (val));
+}
+
+// --- Model-Specific Registers ---
+
+fun read_msr(msr: u32): u64 {
+    asm volatile("rdmsr" : : "{ecx}" (msr));
+    set lo: u32 = 0;
+    set hi: u32 = 0;
+    asm volatile("mov %eax, %0" : "={eax}" (lo));
+    asm volatile("mov %edx, %0" : "={edx}" (hi));
+    set res: u64 = (hi as u64) << 32;
+    res = res | lo as u64;
+    return res;
+}
+
+fun write_msr(msr: u32, val: u64): void {
+    set lo: u32 = val as u32;
+    set hi: u32 = val >> 32 as u32;
+    asm volatile("wrmsr" : : "{ecx}" (msr), "{eax}" (lo), "{edx}" (hi));
+}
+
+// --- TLB management ---
+
+fun invlpg(addr: *void): void {
+    asm volatile("invlpg (%0)" : : "{rax}" (addr));
+}
+
+fun tlb_flush(): void {
+    set cr3: u64 = read_cr3();
+    write_cr3(cr3);
+}
+
+// --- Interrupt flag save/restore ---
+
+fun intr_save(): u64 {
+    set flags: u64 = 0;
+    asm volatile("pushfq; pop %0" : "={rax}" (flags));
+    return flags;
+}
+
+fun intr_restore(flags: u64): void {
+    asm volatile("push %0; popfq" : : "{rax}" (flags));
+}

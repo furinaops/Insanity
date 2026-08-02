@@ -1,0 +1,91 @@
+// Hash map (djb2 hash, chained buckets)
+
+use "std/mem";
+
+struct hashmap_entry {
+    key: *u8;
+    val: *u8;
+    next: *hashmap_entry;
+}
+
+struct hashmap {
+    buckets: *hashmap_entry;
+    size: u32;
+}
+
+fun hashmap_hash(key: *u8): u32 {
+    set hash: u32 = 5381;
+    set i: u32 = 0;
+    loop {
+        set c: u8 = key[i];
+        if c == 0 {
+            break;
+        }
+        hash = hash * 33 + c as u32;
+        i = i + 1;
+    }
+    return hash;
+}
+
+fun hashmap_create(): *hashmap {
+    set h: *hashmap = std_mem_kalloc(sizeof(hashmap)) as *hashmap;
+    h.size = 256;
+    h.buckets = std_mem_kalloc(256 * sizeof(hashmap_entry)) as *hashmap_entry;
+    return h;
+}
+
+fun hashmap_put(map: *hashmap, key: *u8, val: *u8): void {
+    set idx: u32 = hashmap_hash(key) % map.size;
+    set slot: *hashmap_entry = &map.buckets[idx];
+    if slot.key == 0 {
+        slot.key = key;
+        slot.val = val;
+        return;
+    }
+    set cur: *hashmap_entry = slot;
+    loop {
+        if cur.key == key {
+            cur.val = val;
+            return;
+        }
+        if cur.next == 0 {
+            break;
+        }
+        cur = cur.next;
+    }
+    set e: *hashmap_entry = std_mem_kalloc(sizeof(hashmap_entry)) as *hashmap_entry;
+    e.key = key;
+    e.val = val;
+    e.next = slot;
+    map.buckets[idx] = *e;
+}
+
+fun hashmap_get(map: *hashmap, key: *u8): *u8 {
+    set idx: u32 = hashmap_hash(key) % map.size;
+    set cur: *hashmap_entry = &map.buckets[idx];
+    while cur != 0 {
+        if cur.key == key {
+            return cur.val;
+        }
+        cur = cur.next;
+    }
+    return 0 as *u8;
+}
+
+fun hashmap_remove(map: *hashmap, key: *u8): void {
+    set idx: u32 = hashmap_hash(key) % map.size;
+    set prev: *hashmap_entry = 0 as *hashmap_entry;
+    set cur: *hashmap_entry = &map.buckets[idx];
+    while cur != 0 {
+        if cur.key == key {
+            if prev == 0 {
+                map.buckets[idx] = *cur.next;
+            } else {
+                prev.next = cur.next;
+            }
+            return;
+        }
+        prev = cur;
+        cur = cur.next;
+    }
+}

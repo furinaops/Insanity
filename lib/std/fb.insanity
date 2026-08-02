@@ -1,0 +1,22 @@
+// Framebuffer graphics
+
+fun fb_clear(addr: *u32, w: u32, h: u32, color: u32): void {
+    set n: u32 = w * h;
+    set i: u32 = 0;
+    while i < n {
+        addr[i] = color;
+        i = i + 1;
+    }
+}
+
+fun fb_fill_rect(addr: *u32, width: u32, x: u32, y: u32, w: u32, h: u32, color: u32): void {
+    set row: u32 = 0;
+    while row < h {
+        set col: u32 = 0;
+        while col < w {
+            addr[(y + row) * width + (x + col)] = color;
+            col = col + 1;
+        }
+        row = row + 1;
+    }
+}

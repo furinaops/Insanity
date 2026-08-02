@@ -53,10 +53,11 @@
    - 9.1 [Prerequisites](#91-prerequisites)
    - 9.2 [Build Instructions](#92-build-instructions)
    - 9.3 [Verification](#93-verification)
-10. [Project Structure](#10-project-structure)
-11. [Roadmap](#11-roadmap)
-12. [Design Decisions and Deviations](#12-design-decisions-and-deviations)
-13. [Future Work](#13-future-work)
+ 10. [Project Structure](#10-project-structure)
+ 11. [Roadmap](#11-roadmap)
+ 12. [Design Decisions and Deviations](#12-design-decisions-and-deviations)
+ 13. [Future Work](#13-future-work)
+ 14. [Documentation](#14-documentation)
 
 ---
 
@@ -1477,9 +1478,23 @@ Insanity/
 ├── ROADMAP.md                  # Build roadmap with phases, milestones, timeline
 ├── .gitignore                  # Git ignore rules
 │
-├── docs/                       # Language design documentation
+├── docs/                       # Design and development documentation
 │   ├── idea.txt                # Original language conception notes (raw ideas)
-│   └── plan.md                 # Detailed language design plan with syntax evolution
+│   ├── plan.md                 # Detailed language design plan with syntax evolution
+│   ├── v2_PLAN.md              # Kernel-development roadmap (freestanding toolchain)
+│   ├── KERNEL.md               # Kernel dev status: what's done, planned, and left
+│   └── LIBS.md                 # Mini-wikipedia reference for every library in lib/
+│
+├── kernel/                     # The Insanity kernel (x86-64)
+│   ├── boot32.S                # 32-bit → 64-bit assembly bootstrap (ELF entry)
+│   ├── kernel.insanity         # Multiboot2 header, _start, kernel_main
+│   ├── kernel.ld               # Custom linker script (PHDRS, .note.Xen, layout)
+│   └── kernel.elf              # Built kernel image (gitignored)
+│
+├── lib/                        # Freestanding Insanity libraries (kernel stdlib)
+│   │                           # std/, arch/, dev/, ds/, fs/, kern/, net/ — see docs/LIBS.md
+│
+├── tests/                      # Compiler regression tests (freestanding builds)
 │
 ├── examples/                   # Example .insanity programs
 │   ├── hello.insanity          # Hello world (minimal program)
@@ -1536,7 +1551,7 @@ Insanity/
 
 ## 11. Roadmap
 
-The project follows a phased build plan detailed in `ROADMAP.md`. Current status:
+The project follows a phased build plan detailed in `ROADMAP.md`, with the kernel track in `docs/v2_PLAN.md` and up-to-date status in `docs/KERNEL.md`. Current status:
 
 ### Completed
 
@@ -1638,6 +1653,24 @@ The project follows a phased build plan detailed in `ROADMAP.md`. Current status
 13. **Package manager**: `insanity-pkg` for dependency management.
 14. **Language server**: LSP protocol implementation for editor support.
 15. **Cross-compilation**: Target triple support for non-host architectures.
+
+> Note: much of the medium/long-term list above (functions, pointers, arrays, structs, while loops, freestanding builds) has **already been implemented** — see the `docs/` files below for the current reality.
+
+---
+
+## 14. Documentation
+
+The `docs/` directory tracks the language, the kernel, and every library:
+
+| File | What it covers |
+|------|----------------|
+| [`docs/KERNEL.md`](./docs/KERNEL.md) | Kernel development status: boot architecture (`boot32.S`, linker script, multiboot2 + PVH), what has been built, what is planned, and what is still left to do |
+| [`docs/LIBS.md`](./docs/LIBS.md) | Mini-wikipedia reference for every library in `lib/` — function-by-function, with notes on stubs and gaps |
+| [`docs/v2_PLAN.md`](./docs/v2_PLAN.md) | The roadmap for turning Insanity into a systems/kernel toolchain |
+| [`docs/plan.md`](./docs/plan.md) | Language design plan (syntax evolution) |
+| [`docs/idea.txt`](./docs/idea.txt) | Original conception notes |
+
+See also [`ROADMAP.md`](./ROADMAP.md) for the build roadmap.
 
 ---
 

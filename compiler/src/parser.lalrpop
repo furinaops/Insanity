@@ -1,16 +1,44 @@
 use super::ast::*;
 use super::lexer::Token;
+use super::parser_helpers::prepend_attr;
+
+use std::str::FromStr;
 
 grammar<'input>(tokens: &mut super::lexer::TokenStream<'input>);
 
 pub Program: Program = {
-    <s:Stmt*> => {
-        let has_main = s.iter().any(|stmt| matches!(stmt, Stmt::Function { name, .. } if name == "main"));
-        Program { stmts: s, has_main }
-    },
+    <s:Stmt*> => Program { stmts: s },
 };
 
 Stmt: Stmt = {
+    <l:@L> "#" "[" <a:Attr> "]" <s:Stmt> <r:@L> => prepend_attr(s, a),
+
+    <l:@L> "struct" <n:Ident> "{" <f:StructFields> "}" <r:@L> => Stmt::StructDef {
+        span: (l, r),
+        name: n,
+        fields: f,
+        attributes: vec![],
+    },
+
+    <l:@L> "fun" <n:Ident> "(" <p:Params> ")" ":" <t:Type> <b:Block> <r:@L> => Stmt::FunDecl(FunDecl {
+        span: (l, r),
+        name: n,
+        params: p,
+        return_ty: t,
+        body: b,
+        attributes: vec![],
+    }),
+
+    <l:@L> "return" <e:Expr> ";" <r:@L> => Stmt::Return {
+        span: (l, r),
+        value: Some(e),
+    },
+
+    <l:@L> "return" ";" <r:@L> => Stmt::Return {
+        span: (l, r),
+        value: None,
+    },
+
     <l:@L> "ini" <n:Ident> "(" ")" <b:Block> <r:@L> => Stmt::Function {
         span: (l, r),
         name: n,
@@ -21,7 +49,7 @@ Stmt: Stmt = {
         span: (l, r),
         kind: k,
         vars: b.into_iter().filter_map(|s| match s {
-            Stmt::VarDecl { span, name, ty, init } => Some(VarDecl { span, name, ty, init }),
+            Stmt::VarDecl { span, name, ty, init, .. } => Some(VarDecl { span, name, ty, init }),
             _ => None,
         }).collect(),
     },
@@ -31,6 +59,7 @@ Stmt: Stmt = {
         name: n,
         ty: t,
         init: Some(init),
+        attributes: vec![],
     },
 
     <l:@L> "set" <n:Ident> ":" <t:Type> ";" <r:@L> => Stmt::VarDecl {
@@ -38,6 +67,7 @@ Stmt: Stmt = {
         name: n,
         ty: t,
         init: None,
+        attributes: vec![],
     },
 
     <l:@L> "print" "(" <v:CommaExprs> ")" ";" <r:@L> => Stmt::Print {
@@ -79,6 +109,200 @@ Stmt: Stmt = {
         priority: p,
         targets: v,
     },
+
+    <l:@L> <e:Expr> "=" <v:Expr> ";" <r:@L> => Stmt::Assign {
+        span: (l, r),
+        target: e,
+        value: v,
+    },
+
+    <l:@L> <e:Expr> ";" <r:@L> => Stmt::Expr {
+        span: (l, r),
+        expr: e,
+    },
+
+    <l:@L> "break" ";" <r:@L> => Stmt::Break {
+        span: (l, r),
+    },
+
+    <l:@L> "asm" "(" <s:StrLit> ")" ";" <r:@L> => Stmt::Asm {
+        span: (l, r),
+        code: s,
+        volatile: false,
+        outputs: vec![],
+        inputs: vec![],
+    },
+
+    <l:@L> "asm" "volatile" "(" <s:StrLit> ")" ";" <r:@L> => Stmt::Asm {
+        span: (l, r),
+        code: s,
+        volatile: true,
+        outputs: vec![],
+        inputs: vec![],
+    },
+
+    <l:@L> "asm" "(" <s:StrLit> ":" <outs:AsmOperandList> ")" ";" <r:@L> => Stmt::Asm {
+        span: (l, r),
+        code: s,
+        volatile: false,
+        outputs: outs,
+        inputs: vec![],
+    },
+
+    <l:@L> "asm" "volatile" "(" <s:StrLit> ":" <outs:AsmOperandList> ")" ";" <r:@L> => Stmt::Asm {
+        span: (l, r),
+        code: s,
+        volatile: true,
+        outputs: outs,
+        inputs: vec![],
+    },
+
+    <l:@L> "asm" "(" <s:StrLit> ":" <outs:AsmOperandList> ":" <ins:AsmOperandList> ")" ";" <r:@L> => Stmt::Asm {
+        span: (l, r),
+        code: s,
+        volatile: false,
+        outputs: outs,
+        inputs: ins,
+    },
+
+    <l:@L> "asm" "volatile" "(" <s:StrLit> ":" <outs:AsmOperandList> ":" <ins:AsmOperandList> ")" ";" <r:@L> => Stmt::Asm {
+        span: (l, r),
+        code: s,
+        volatile: true,
+        outputs: outs,
+        inputs: ins,
+    },
+
+    <l:@L> "asm" "(" <s:StrLit> ":" ":" <ins:AsmOperandList> ")" ";" <r:@L> => Stmt::Asm {
+        span: (l, r),
+        code: s,
+        volatile: false,
+        outputs: vec![],
+        inputs: ins,
+    },
+
+    <l:@L> "asm" "volatile" "(" <s:StrLit> ":" ":" <ins:AsmOperandList> ")" ";" <r:@L> => Stmt::Asm {
+        span: (l, r),
+        code: s,
+        volatile: true,
+        outputs: vec![],
+        inputs: ins,
+    },
+
+    <l:@L> "while" <c:Expr> <b:Block> <r:@L> => Stmt::While {
+        span: (l, r),
+        condition: c,
+        body: b,
+    },
+
+    <l:@L> "loop" <b:Block> <r:@L> => Stmt::Loop {
+        span: (l, r),
+        body: b,
+    },
+
+    <l:@L> "use" <s:StrLit> ";" <r:@L> => Stmt::Use {
+        span: (l, r),
+        path: s,
+        alias: None,
+        imports: None,
+    },
+
+    <l:@L> "use" <s:StrLit> "as" <a:Ident> ";" <r:@L> => Stmt::Use {
+        span: (l, r),
+        path: s,
+        alias: Some(a),
+        imports: None,
+    },
+
+    <l:@L> "use" <s:StrLit> "with" "{" <v:UseImportList> "}" ";" <r:@L> => Stmt::Use {
+        span: (l, r),
+        path: s,
+        alias: None,
+        imports: Some(v),
+    },
+
+    <l:@L> "use" <s:StrLit> "as" <a:Ident> "with" "{" <v:UseImportList> "}" ";" <r:@L> => Stmt::Use {
+        span: (l, r),
+        path: s,
+        alias: Some(a),
+        imports: Some(v),
+    },
+};
+
+Attr: Attribute = {
+    <i:Ident> => {
+        match i.as_str() {
+            "packed" => Attribute::Packed,
+            "interrupt" => Attribute::Interrupt,
+            "naked" => Attribute::Naked,
+            "used" => Attribute::Used,
+            s => panic!("unknown attribute '{}'", s),
+        }
+    },
+    "volatile" => Attribute::Volatile,
+    <i:Ident> "(" <v:IntLit> ")" => {
+        let name = i.as_str();
+        match name {
+            "aligned" => Attribute::Aligned(v as u64),
+            s => panic!("unknown attribute '{}'", s),
+        }
+    },
+    <i:Ident> "(" <s:StrLit> ")" => {
+        let name = i.as_str();
+        match name {
+            "section" => Attribute::Section(s),
+            s => panic!("unknown attribute '{}'", s),
+        }
+    },
+};
+
+Params: Vec<Param> = {
+    <p:ParamList> => p,
+    => vec![],
+};
+
+ParamList: Vec<Param> = {
+    <p:Param> => vec![p],
+    <mut v:ParamList> "," <p:Param> => {
+        v.push(p);
+        v
+    },
+};
+
+Param: Param = {
+    <l:@L> <n:Ident> ":" <t:Type> <r:@L> => Param {
+        span: (l, r),
+        name: n,
+        ty: t,
+    },
+};
+
+StructFields: Vec<StructField> = {
+    <f:StructFieldDef> <mut rest:StructFields> => {
+        rest.insert(0, f);
+        rest
+    },
+    => vec![],
+};
+
+StructFieldDef: StructField = {
+    <l:@L> <n:Ident> ":" <t:Type> ";" <r:@L> => StructField {
+        span: (l, r),
+        name: n,
+        ty: t,
+    },
+};
+
+AsmOperand: AsmOperand = {
+    <c:StrLit> "(" <e:Expr> ")" => AsmOperand { constraint: c, expr: e },
+};
+
+AsmOperandList: Vec<AsmOperand> = {
+    <e:AsmOperand> => vec![e],
+    <mut v:AsmOperandList> "," <e:AsmOperand> => {
+        v.push(e);
+        v
+    },
 };
 
 IdList: Vec<String> = {
@@ -116,18 +340,41 @@ VarKind: VarKind = {
 Type: Type = {
     <i:Ident> => match i.as_str() {
         "int" => Type::Int,
+        "i8" => Type::I8,
+        "i16" => Type::I16,
+        "i32" => Type::I32,
+        "i64" => Type::I64,
+        "u8" => Type::U8,
+        "u16" => Type::U16,
+        "u32" => Type::U32,
+        "u64" => Type::U64,
+        "usize" => Type::Usize,
         "float" => Type::Float,
+        "f32" => Type::F32,
+        "f64" => Type::F64,
         "str" => Type::Str,
         "bool" => Type::Bool,
+        "char" => Type::Char,
         "mem" => Type::Mem,
         "void" => Type::Void,
-        _ => Type::Void,
+        s => Type::Struct(s.to_string()),
     },
     "mem" => Type::Mem,
+    "*" <t:Type> => Type::Ptr(Box::new(t)),
+    "*" "volatile" <t:Type> => Type::PtrVolatile(Box::new(t)),
+    "[" <t:Type> ";" <i:IntLit> "]" => Type::Array(Box::new(t), i as u64),
 };
 
 Ident: String = {
     <s:"Ident"> => match s { Token::Ident(v) => v, _ => unreachable!() },
+};
+
+UseImportList: Vec<String> = {
+    <e:Ident> => vec![e],
+    <mut v:UseImportList> "," <e:Ident> => {
+        v.push(e);
+        v
+    },
 };
 
 CommaExprs: Vec<Expr> = {
@@ -139,6 +386,11 @@ CommaExprs: Vec<Expr> = {
 };
 
 Expr: Expr = {
+    <e:CastExpr> => e,
+};
+
+CastExpr: Expr = {
+    <e:OrExpr> "as" <t:Type> => Expr::Cast { expr: Box::new(e), ty: t },
     <e:OrExpr> => e,
 };
 
@@ -148,7 +400,22 @@ OrExpr: Expr = {
 };
 
 AndExpr: Expr = {
-    <l:AndExpr> "&&" <r:EqExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::And, rhs: Box::new(r) },
+    <l:AndExpr> "&&" <r:BitOrExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::And, rhs: Box::new(r) },
+    <e:BitOrExpr> => e,
+};
+
+BitOrExpr: Expr = {
+    <l:BitOrExpr> "|" <r:BitXorExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::BitOr, rhs: Box::new(r) },
+    <e:BitXorExpr> => e,
+};
+
+BitXorExpr: Expr = {
+    <l:BitXorExpr> "^" <r:BitAndExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::BitXor, rhs: Box::new(r) },
+    <e:BitAndExpr> => e,
+};
+
+BitAndExpr: Expr = {
+    <l:BitAndExpr> "&" <r:EqExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::BitAnd, rhs: Box::new(r) },
     <e:EqExpr> => e,
 };
 
@@ -159,10 +426,16 @@ EqExpr: Expr = {
 };
 
 CmpExpr: Expr = {
-    <l:CmpExpr> "<" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Lt, rhs: Box::new(r) },
-    <l:CmpExpr> ">" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Gt, rhs: Box::new(r) },
-    <l:CmpExpr> "<=" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Le, rhs: Box::new(r) },
-    <l:CmpExpr> ">=" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Ge, rhs: Box::new(r) },
+    <l:CmpExpr> "<" <r:ShiftExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Lt, rhs: Box::new(r) },
+    <l:CmpExpr> ">" <r:ShiftExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Gt, rhs: Box::new(r) },
+    <l:CmpExpr> "<=" <r:ShiftExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Le, rhs: Box::new(r) },
+    <l:CmpExpr> ">=" <r:ShiftExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Ge, rhs: Box::new(r) },
+    <e:ShiftExpr> => e,
+};
+
+ShiftExpr: Expr = {
+    <l:ShiftExpr> "<<" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Shl, rhs: Box::new(r) },
+    <l:ShiftExpr> ">>" <r:AddExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Shr, rhs: Box::new(r) },
     <e:AddExpr> => e,
 };
 
@@ -175,15 +448,30 @@ AddExpr: Expr = {
 MulExpr: Expr = {
     <l:MulExpr> "*" <r:UnaryExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Mul, rhs: Box::new(r) },
     <l:MulExpr> "/" <r:UnaryExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Div, rhs: Box::new(r) },
+    <l:MulExpr> "%" <r:UnaryExpr> => Expr::BinaryOp { lhs: Box::new(l), op: BinOp::Rem, rhs: Box::new(r) },
     <e:UnaryExpr> => e,
 };
 
 UnaryExpr: Expr = {
-    "-" <e:PrimaryExpr> => Expr::BinaryOp {
+    "-" <e:ArrExpr> => Expr::BinaryOp {
         lhs: Box::new(Expr::IntLiteral(0)),
         op: BinOp::Sub,
         rhs: Box::new(e),
     },
+    "!" <e:ArrExpr> => Expr::Not(Box::new(e)),
+    "~" <e:ArrExpr> => Expr::BitNot(Box::new(e)),
+    "*" <e:ArrExpr> => Expr::Deref(Box::new(e)),
+    "&" <e:ArrExpr> => Expr::AddressOf(Box::new(e)),
+    <e:ArrExpr> => e,
+};
+
+ArrExpr: Expr = {
+    <e:PostfixExpr> => e,
+    <e:ArrExpr> "." <f:Ident> => Expr::FieldAccess { expr: Box::new(e), field: f },
+    <e:ArrExpr> "[" <i:Expr> "]" => Expr::ArrayIndex { expr: Box::new(e), index: Box::new(i) },
+};
+
+PostfixExpr: Expr = {
     <e:PrimaryExpr> => e,
 };
 
@@ -192,8 +480,15 @@ PrimaryExpr: Expr = {
     <n:FloatLit> => Expr::FloatLiteral(n),
     <s:StrLit> => Expr::StringLiteral(s),
     <b:BoolLit> => Expr::BoolLiteral(b),
+    <i:Ident> <a:CallArgs> => Expr::Call { name: i, args: a },
     <i:Ident> => Expr::Identifier(i),
     "(" <e:Expr> ")" => e,
+    "sizeof" "(" <t:Type> ")" => Expr::SizeOf(t),
+};
+
+CallArgs: Vec<Expr> = {
+    "(" ")" => vec![],
+    "(" <v:CommaExprs> ")" => v,
 };
 
 IntLit: i64 = {
@@ -218,6 +513,8 @@ extern {
 
     enum Token {
         "ini" => Token::Ini,
+        "fun" => Token::Fun,
+        "return" => Token::Return,
         "set" => Token::Set,
         "var" => Token::Var,
         "type" => Token::Type,
@@ -227,9 +524,19 @@ extern {
         "alloc" => Token::Alloc,
         "free" => Token::Free,
         "if" => Token::If,
-
         "else" => Token::Else,
         "print" => Token::Print,
+        "asm" => Token::Asm,
+        "while" => Token::While,
+        "loop" => Token::Loop,
+        "break" => Token::Break,
+        "struct" => Token::Struct,
+        "volatile" => Token::Volatile,
+        "use" => Token::Use,
+        "as" => Token::As,
+        "with" => Token::With,
+        "#" => Token::Hash,
+        "." => Token::Dot,
         "Integer" => Token::Integer(i64),
         "Float" => Token::Float(f64),
         "String" => Token::String(String),
@@ -257,8 +564,14 @@ extern {
         "+" => Token::Plus,
         "-" => Token::Minus,
         "*" => Token::Star,
+        "&" => Token::Ampersand,
         "/" => Token::Slash,
+        "%" => Token::Percent,
         "&&" => Token::And,
         "||" => Token::Or,
+        "|" => Token::Pipe,
+        "^" => Token::Caret,
+        "~" => Token::Tilde,
+        "sizeof" => Token::Sizeof,
     }
 }

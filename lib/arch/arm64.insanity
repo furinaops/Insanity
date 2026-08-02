@@ -1,0 +1,6 @@
+// ARM64 Architecture
+// TODO: needs ARM64-specific asm
+
+fun halt(): void {
+    asm("wfi");
+}

@@ -1,0 +1,55 @@
+// Ring buffer
+
+use "std/mem";
+
+struct ringbuf {
+    buf: *u8;
+    head: u32;
+    tail: u32;
+    size: u32;
+    count: u32;
+}
+
+fun ringbuf_create(size: u32): *ringbuf {
+    set rb: *ringbuf = std_mem_kalloc(sizeof(ringbuf)) as *ringbuf;
+    rb.buf = std_mem_kalloc(size as usize) as *u8;
+    rb.head = 0;
+    rb.tail = 0;
+    rb.size = size;
+    rb.count = 0;
+    return rb;
+}
+
+fun ringbuf_push(rb: *ringbuf, byte: u8): int {
+    if rb.count == rb.size {
+        return -1;
+    }
+    rb.buf[rb.tail] = byte;
+    rb.tail = (rb.tail + 1) % rb.size;
+    rb.count = rb.count + 1;
+    return 0;
+}
+
+fun ringbuf_pop(rb: *ringbuf): int {
+    if rb.count == 0 {
+        return -1;
+    }
+    set b: u8 = rb.buf[rb.head];
+    rb.head = (rb.head + 1) % rb.size;
+    rb.count = rb.count - 1;
+    return b as int;
+}
+
+fun ringbuf_is_empty(rb: *ringbuf): int {
+    if rb.count == 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fun ringbuf_is_full(rb: *ringbuf): int {
+    if rb.count == rb.size {
+        return 1;
+    }
+    return 0;
+}

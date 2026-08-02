@@ -1,0 +1,50 @@
+// String formatting
+
+fun utoa(val: u64, buf: *u8, base: u32): *u8 {
+    set start: *u8 = buf;
+    set v: u64 = val;
+    set b: u64 = base as u64;
+    loop {
+        set rem: u64 = v % b;
+        set d: u8 = rem as u8;
+        if d < 10 {
+            *buf = d + 48;
+        } else {
+            *buf = d + 55;
+        }
+        buf = buf + 1;
+        v = v / b;
+        if v == 0 {
+            break;
+        }
+    }
+    *buf = 0;
+    set end: *u8 = buf - 1;
+    while start < end {
+        set tmp: u8 = *start;
+        *start = *end;
+        *end = tmp;
+        start = start + 1;
+        end = end - 1;
+    }
+    return buf;
+}
+
+fun itoa(val: i64, buf: *u8, base: u32): *u8 {
+    if val < 0 {
+        *buf = 45;
+        set u: u64 = (0 - val) as u64;
+        utoa(u, buf + 1, base);
+        return buf;
+    }
+    return utoa(val as u64, buf, base);
+}
+
+fun hexdump(addr: *u8, len: u32): void {
+    set i: u32 = 0;
+    while i < len {
+        set b: u8 = *addr;
+        addr = addr + 1;
+        i = i + 1;
+    }
+}

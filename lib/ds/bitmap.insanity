@@ -1,0 +1,45 @@
+// Bitmap
+
+use "std/mem";
+
+struct bitmap {
+    data: *u8;
+    size: usize;
+}
+
+fun bitmap_create(size: usize): *bitmap {
+    set bm: *bitmap = std_mem_kalloc(sizeof(bitmap)) as *bitmap;
+    set bytes: usize = (size + 7) / 8;
+    bm.data = std_mem_kalloc(bytes) as *u8;
+    bm.size = size;
+    return bm;
+}
+
+fun bitmap_set(bm: *bitmap, idx: usize): void {
+    set mask: u8 = (1 << (idx % 8)) as u8;
+    bm.data[idx / 8] = bm.data[idx / 8] | mask;
+}
+
+fun bitmap_clear(bm: *bitmap, idx: usize): void {
+    set mask: u8 = (1 << (idx % 8)) as u8;
+    bm.data[idx / 8] = bm.data[idx / 8] & (0xFF - mask);
+}
+
+fun bitmap_test(bm: *bitmap, idx: usize): int {
+    set mask: u8 = (1 << (idx % 8)) as u8;
+    if (bm.data[idx / 8] & mask) != 0 {
+        return 1;
+    }
+    return 0;
+}
+
+fun bitmap_find_first(bm: *bitmap): usize {
+    set i: usize = 0;
+    while i < bm.size {
+        if bitmap_test(bm, i) == 0 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return bm.size;
+}

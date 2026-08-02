@@ -1,0 +1,84 @@
+// Device framework (bus, device, and driver model)
+
+use "std/mem";
+
+struct device {
+    name: *u8;
+    bus: u32;
+    vendor_id: u32;
+    device_id: u32;
+    irq: u32;
+    mmio_base: u64;
+    mmio_len: u64;
+    io_base: u16;
+    io_len: u16;
+    enabled: u32;
+}
+
+struct bus {
+    name: *u8;
+    device_count: u32;
+    devices: **device;
+}
+
+set system_buses: [bus; 4];
+set bus_count: u32;
+
+fun bus_register(name: *u8): *bus {
+    if bus_count >= 4 {
+        return 0 as *bus;
+    }
+    set b: *bus = &system_buses[bus_count];
+    b.name = name;
+    b.device_count = 0;
+    b.devices = 0 as **device;
+    bus_count = bus_count + 1;
+    return b;
+}
+
+fun bus_add_device(b: *bus, dev: *device): int {
+    if b.device_count >= 64 {
+        return -1;
+    }
+    set devices: **device = std_mem_kalloc(sizeof(*device) * (b.device_count + 1)) as **device;
+    set i: u32 = 0;
+    while i < b.device_count {
+        devices[i] = b.devices[i];
+        i = i + 1;
+    }
+    devices[b.device_count] = dev;
+    b.devices = devices;
+    b.device_count = b.device_count + 1;
+    return 0;
+}
+
+fun device_init(dev: *device, name: *u8, vendor_id: u32, device_id: u32): void {
+    dev.name = name;
+    dev.vendor_id = vendor_id;
+    dev.device_id = device_id;
+    dev.irq = 0;
+    dev.mmio_base = 0;
+    dev.mmio_len = 0;
+    dev.io_base = 0;
+    dev.io_len = 0;
+    dev.enabled = 0;
+}
+
+fun device_enable(dev: *device): void {
+    dev.enabled = 1;
+}
+
+fun device_disable(dev: *device): void {
+    dev.enabled = 0;
+}
+
+fun device_is_enabled(dev: *device): int {
+    if dev.enabled == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+fun framework_init(): void {
+    bus_count = 0;
+}

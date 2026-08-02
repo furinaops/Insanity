@@ -1,0 +1,84 @@
+// SMP primitives (spinlocks and atomic operations)
+
+struct spinlock {
+    locked: u8;
+}
+
+fun spin_init(lock: *spinlock): void {
+    lock.locked = 0;
+}
+
+fun spin_acquire(lock: *spinlock): void {
+    loop {
+        if lock.locked == 0 {
+            lock.locked = 1;
+            return;
+        }
+        asm("pause");
+    }
+}
+
+fun spin_try_acquire(lock: *spinlock): int {
+    if lock.locked == 0 {
+        lock.locked = 1;
+        return 1;
+    }
+    return 0;
+}
+
+fun spin_release(lock: *spinlock): void {
+    lock.locked = 0;
+}
+
+fun spin_irq_save(): u64 {
+    set flags: u64 = 0;
+    asm volatile("pushfq; pop %0" : "={rax}" (flags));
+    asm volatile("cli");
+    return flags;
+}
+
+fun spin_irq_restore(flags: u64): void {
+    set f: u64 = flags;
+    asm volatile("push %0; popfq" : : "{rax}" (f));
+}
+
+fun spin_lock_irq(lock: *spinlock): u64 {
+    set flags: u64 = spin_irq_save();
+    spin_acquire(lock);
+    return flags;
+}
+
+fun spin_unlock_irq(lock: *spinlock, flags: u64): void {
+    spin_release(lock);
+    spin_irq_restore(flags);
+}
+
+fun atomic_add(ptr: *volatile u32, val: u32): u32 {
+    set old: u32 = val;
+    set addr: u64 = ptr as u64;
+    asm volatile("lock xaddl %0, (%2)" : "={eax}" (old) : "{eax}" (old), "{rdi}" (addr));
+    return old;
+}
+
+fun atomic_inc(ptr: *volatile u32): u32 {
+    return atomic_add(ptr, 1) + 1;
+}
+
+fun atomic_dec(ptr: *volatile u32): u32 {
+    return atomic_add(ptr, 0xFFFFFFFF) - 1;
+}
+
+fun atomic_cmpxchg(ptr: *volatile u32, expected: u32, desired: u32): u32 {
+    set cur: u32 = expected;
+    set want: u32 = desired;
+    set addr: u64 = ptr as u64;
+    asm volatile("lock cmpxchgl %1, (%3)" : "={eax}" (cur) : "{eax}" (cur), "{ecx}" (want), "{rdi}" (addr));
+    return cur;
+}
+
+fun atomic_exchange(ptr: *volatile u32, value: u32): u32 {
+    set old: u32 = value;
+    set addr: u64 = ptr as u64;
+    asm volatile("lock xchgl %0, (%2)" : "={eax}" (old) : "{eax}" (old), "{rdi}" (addr));
+    return old;
+}

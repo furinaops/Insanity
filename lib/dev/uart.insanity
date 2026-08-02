@@ -1,0 +1,38 @@
+// 16550 UART driver
+
+fun outb(port: u16, val: u8): void {
+    asm volatile("outb %0, %1" : : "{al}" (val), "{dx}" (port));
+}
+
+fun inb(port: u16): u8 {
+    set val: u8 = 0;
+    asm volatile("inb %1, %0" : "={al}" (val) : "{dx}" (port));
+    return val;
+}
+
+fun uart_init(port: u16): void {
+    outb(port + 1, 0x00);
+    outb(port + 3, 0x80);
+    outb(port + 0, 0x03);
+    outb(port + 1, 0x00);
+    outb(port + 3, 0x03);
+    outb(port + 2, 0xC7);
+    outb(port + 4, 0x0B);
+}
+
+fun uart_putc(port: u16, c: u8): void {
+    while (inb(port + 5) & 0x20) == 0 {}
+    outb(port, c);
+}
+
+fun uart_puts(port: u16, s: *u8): void {
+    while *s != 0 {
+        uart_putc(port, *s);
+        s = s + 1;
+    }
+}
+
+fun uart_getc(port: u16): u8 {
+    while (inb(port + 5) & 0x01) == 0 {}
+    return inb(port);
+}

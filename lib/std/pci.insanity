@@ -1,0 +1,34 @@
+// PCI Bus (config space access via 0xCF8/0xCFC)
+
+fun outl(port: u16, val: u32): void {
+    asm volatile("outl %0, %1" : : "{eax}" (val), "{dx}" (port));
+}
+
+fun inl(port: u16): u32 {
+    set val: u32 = 0;
+    asm volatile("inl %1, %0" : "={eax}" (val) : "{dx}" (port));
+    return val;
+}
+
+fun pci_read_config(bus: u8, slot: u8, func: u8, offset: u8): u32 {
+    set addr: u32 = 0x80000000;
+    addr = addr | (bus as u32) << 16;
+    addr = addr | (slot as u32) << 11;
+    addr = addr | (func as u32) << 8;
+    addr = addr | (offset as u32) & 0xFC;
+    outl(0xCF8, addr);
+    return inl(0xCFC);
+}
+
+fun pci_write_config(bus: u8, slot: u8, func: u8, offset: u8, val: u32): void {
+    set addr: u32 = 0x80000000;
+    addr = addr | (bus as u32) << 16;
+    addr = addr | (slot as u32) << 11;
+    addr = addr | (func as u32) << 8;
+    addr = addr | (offset as u32) & 0xFC;
+    outl(0xCF8, addr);
+    outl(0xCFC, val);
+}
+
+fun pci_scan(): void {
+}

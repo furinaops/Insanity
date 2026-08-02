@@ -1,0 +1,49 @@
+// Kernel core (version and init sequence)
+
+use "std/debug";
+use "std/mem";
+use "std/smp";
+use "std/acpi";
+use "std/task";
+use "dev/framework";
+use "fs/vfs";
+
+set kern_magic: u32 = 0x1BADB002;
+set kern_serial_port: u16 = 0x3F8;
+
+struct kernel_info {
+    magic: u32;
+    boot_magic: u32;
+    mb_info: u32;
+    cpu_count: u32;
+    memory_kb: u64;
+    uptime_ms: u64;
+}
+
+set g_kernel: kernel_info;
+
+fun kern_init(boot_magic: u32, mb_info: u32): void {
+    g_kernel.magic = kern_magic;
+    g_kernel.boot_magic = boot_magic;
+    g_kernel.mb_info = mb_info;
+    g_kernel.cpu_count = 1;
+    g_kernel.memory_kb = 0;
+    g_kernel.uptime_ms = 0;
+    spin_init(&g_kernel_lock);
+    framework_init();
+    sched_init();
+}
+
+fun kern_get_magic(): u32 {
+    return g_kernel.magic;
+}
+
+fun kern_uptime(): u64 {
+    return g_kernel.uptime_ms;
+}
+
+fun kern_tick(delta_ms: u64): void {
+    g_kernel.uptime_ms = g_kernel.uptime_ms + delta_ms;
+}
+
+set g_kernel_lock: std_smp_spinlock;

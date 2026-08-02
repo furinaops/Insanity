@@ -1,0 +1,27 @@
+// Timers and Clocks (PIT 8254)
+
+fun outb(port: u16, val: u8): void {
+    asm volatile("outb %0, %1" : : "{al}" (val), "{dx}" (port));
+}
+
+fun inb(port: u16): u8 {
+    set val: u8 = 0;
+    asm volatile("inb %1, %0" : "={al}" (val) : "{dx}" (port));
+    return val;
+}
+
+fun pit_read_count(): u16 {
+    outb(0x43, 0x00);
+    set lo: u8 = inb(0x40);
+    set hi: u8 = inb(0x40);
+    set res: u16 = (hi as u16) << 8;
+    res = res | lo as u16;
+    return res;
+}
+
+fun pit_init(freq: u32): void {
+    set divisor: u32 = 1193182 / freq;
+    outb(0x43, 0x36);
+    outb(0x40, divisor as u8);
+    outb(0x40, (divisor >> 8) as u8);
+}

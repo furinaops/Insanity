@@ -1,0 +1,26 @@
+// Kernel version strings
+
+set kern_version_major: u32 = 0;
+set kern_version_minor: u32 = 1;
+set kern_version_patch: u32 = 0;
+set kern_version_string: *u8;
+
+fun kern_version_get_major(): u32 {
+    return kern_version_major;
+}
+
+fun kern_version_get_minor(): u32 {
+    return kern_version_minor;
+}
+
+fun kern_version_get_patch(): u32 {
+    return kern_version_patch;
+}
+
+fun kern_version_set(v: *u8): void {
+    kern_version_string = v;
+}
+
+fun kern_version_get_name(): *u8 {
+    return kern_version_string;
+}

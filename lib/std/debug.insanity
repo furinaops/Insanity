@@ -1,0 +1,16 @@
+// Debugging and panic
+
+fun panic(msg: *u8): void {
+    asm("cli");
+    loop {
+        asm("hlt");
+    }
+}
+
+fun qemu_exit(code: u32): void {
+    asm volatile("outl %0, %1" : : "{eax}" (code), "{dx}" (0xF4 as u16));
+}
+
+fun bochs_break(): void {
+    asm("xchg %bx, %bx");
+}

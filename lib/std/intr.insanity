@@ -1,0 +1,46 @@
+// Interrupt handling (x86_64 IDT)
+
+struct idt_entry {
+    offset_low: u16;
+    selector: u16;
+    ist: u8;
+    type_attr: u8;
+    offset_mid: u16;
+    offset_high: u32;
+}
+
+struct idtr {
+    limit: u16;
+    base: u64;
+}
+
+set idt_table: [idt_entry; 256];
+set idt_desc: idtr;
+
+fun cli(): void {
+    asm("cli");
+}
+
+fun sti(): void {
+    asm("sti");
+}
+
+fun idt_set_entry(i: u32, offset: u64, selector: u16, type_attr: u8): void {
+    set e: *idt_entry = &idt_table[i];
+    e.offset_low = (offset & 0xFFFF) as u16;
+    e.selector = selector;
+    e.ist = 0;
+    e.type_attr = type_attr;
+    e.offset_mid = ((offset >> 16) & 0xFFFF) as u16;
+    e.offset_high = ((offset >> 32) & 0xFFFFFFFF) as u32;
+}
+
+fun idt_load(desc: *idtr): void {
+    asm volatile("lidt (%0)" : : "{rax}" (desc));
+}
+
+fun idt_init(): void {
+    idt_desc.limit = 256 * 16 - 1;
+    idt_desc.base = &idt_table[0] as u64;
+    idt_load(&idt_desc);
+}

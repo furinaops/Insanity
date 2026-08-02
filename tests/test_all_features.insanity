@@ -1,0 +1,30 @@
+struct framebuffer {
+    address: *u8;
+    width: u32;
+    height: u32;
+    pitch: u32;
+}
+
+fun _start(): void {
+    set fb: framebuffer;
+    fb.address = 0xFD000000 as *u8;
+    fb.width = 1024;
+    fb.height = 768;
+    fb.pitch = fb.width * 4;
+
+    set ptr: *framebuffer = &fb;
+    ptr.width = 1280;
+
+    set w: u32 = ptr.width;
+
+    set mmio: *u8 = 0xB8000 as *u8;
+    mmio = mmio + 1;
+    *mmio = 65 as u8;
+
+    set val: u8 = *mmio;
+
+    asm("nop");
+    asm volatile("mfence");
+    asm("" : : "{rax}" (w));
+    asm("" : "=r" (w) : "r" (val));
+}

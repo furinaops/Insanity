@@ -1,0 +1,18 @@
+// Size constants (call as functions)
+fun KIB(): usize { return 1024; }
+fun MIB(): usize { return 1024 * 1024; }
+fun GIB(): usize { return 1024 * 1024 * 1024; }
+fun NULL(): usize { return 0; }
+
+fun is_aligned(addr: usize, alignment: usize): bool {
+    return addr % alignment == 0;
+}
+
+fun align_up(addr: usize, alignment: usize): usize {
+    set mask: usize = alignment - 1;
+    return (addr + mask) - ((addr + mask) % alignment);
+}
+
+fun align_down(addr: usize, alignment: usize): usize {
+    return addr - (addr % alignment);
+}

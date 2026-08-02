@@ -6,6 +6,17 @@ pub struct Symbol {
     pub ty: Type,
     pub kind: VarKind,
     pub mem_allocated: bool,
+    pub return_ty: Option<Type>,
+}
+
+impl Symbol {
+    pub fn new_var(ty: Type, kind: VarKind) -> Self {
+        Self { ty, kind, mem_allocated: false, return_ty: None }
+    }
+
+    pub fn new_func(ty: Type) -> Self {
+        Self { ty: Type::Void, kind: VarKind::Static, mem_allocated: false, return_ty: Some(ty) }
+    }
 }
 
 #[derive(Debug)]

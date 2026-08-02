@@ -4,3 +4,5 @@
 /std/*.o
 *.o
 *.out
+*.elf
+a.out

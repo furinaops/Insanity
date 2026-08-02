@@ -1,0 +1,56 @@
+// Singly linked list
+
+use "std/mem";
+
+struct list_node {
+    data: *u8;
+    next: *list_node;
+}
+
+fun list_create(): *list_node {
+    return 0 as *list_node;
+}
+
+fun list_push(head: **list_node, data: *u8): void {
+    set node: *list_node = std_mem_kalloc(sizeof(list_node)) as *list_node;
+    node.data = data;
+    node.next = *head;
+    *head = node;
+}
+
+fun list_pop(head: **list_node): *u8 {
+    set node: *list_node = *head;
+    if node == 0 {
+        return 0 as *u8;
+    }
+    *head = node.next;
+    return node.data;
+}
+
+fun list_remove(head: **list_node, data: *u8): void {
+    set prev: *list_node = 0 as *list_node;
+    set cur: *list_node = *head;
+    while cur != 0 {
+        if cur.data == data {
+            if prev == 0 {
+                *head = cur.next;
+            } else {
+                prev.next = cur.next;
+            }
+            return;
+        }
+        prev = cur;
+        cur = cur.next;
+    }
+}
+
+fun list_find(head: *list_node, data: *u8): *list_node {
+    set cur: *list_node = head;
+    while cur != 0 {
+        if cur.data == data {
+            return cur;
+        }
+        cur = cur.next;
+    }
+    return 0 as *list_node;
+}

@@ -1,0 +1,64 @@
+use "std/io";
+use "std/gdt";
+use "std/intr";
+use "std/debug";
+use "std/types";
+use "std/fmt";
+use "arch/x86_64";
+
+#[section(".multiboot")]
+set MB2_MAGIC: u32 = 0xE85250D6;
+
+#[section(".multiboot")]
+set MB2_ARCH: u32 = 0;
+
+#[section(".multiboot")]
+set MB2_LEN: u32 = 24;
+
+#[section(".multiboot")]
+set MB2_CHECKSUM: u32 = 0x17ADAF12;
+
+#[section(".multiboot")]
+set MB2_END_TYPE: u16 = 0;
+
+#[section(".multiboot")]
+set MB2_END_FLAGS: u16 = 0;
+
+#[section(".multiboot")]
+set MB2_END_SIZE: u32 = 8;
+
+fun kernel_main(magic: u32, mb_info: u32): void {
+    set info_magic: u32 = 0;
+    if mb_info != 0 {
+        info_magic = *(mb_info as *u32);
+    }
+    if magic != 0x36D76289 && info_magic != 0x336EC578 {
+        std_debug_panic("bad bootloader magic");
+    }
+    std_io_com_init(0x3F8);
+    std_io_com_puts(0x3F8, "Insanity kernel booting\n");
+    std_gdt_gdt_init();
+    std_intr_idt_init();
+    set brand: u32 = arch_x86_64_cpuid_ebx(0, 0);
+    std_io_com_puts(0x3F8, "kernel initialized\n");
+    std_io_com_puts(0x3F8, "mb_info=");
+    set buf: [u8; 12];
+    std_fmt_utoa(mb_info as u64, &buf, 16);
+    std_io_com_puts(0x3F8, &buf);
+    std_io_com_putchar(0x3F8, 10);
+    std_debug_qemu_exit(0);
+    loop {
+        arch_x86_64_halt();
+    }
+}
+
+fun _start(): void {
+    set magic: u32 = 0;
+    set mb_info: u32 = 0;
+    asm volatile("mov %eax, %0" : "={eax}" (magic));
+    asm volatile("mov %ebx, %0" : "={ebx}" (mb_info));
+    kernel_main(magic, mb_info);
+    loop {
+        arch_x86_64_halt();
+    }
+}

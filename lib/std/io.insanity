@@ -1,0 +1,107 @@
+// Port I/O (x86) and MMIO helpers
+
+// --- Port I/O ---
+
+fun inb(port: u16): u8 {
+    set result: u8 = 0;
+    asm volatile("inb %1, %0" : "={al}" (result) : "{dx}" (port));
+    return result;
+}
+
+fun inw(port: u16): u16 {
+    set result: u16 = 0;
+    asm volatile("inw %1, %0" : "={ax}" (result) : "{dx}" (port));
+    return result;
+}
+
+fun inl(port: u16): u32 {
+    set result: u32 = 0;
+    asm volatile("inl %1, %0" : "={eax}" (result) : "{dx}" (port));
+    return result;
+}
+
+fun outb(port: u16, val: u8): void {
+    asm volatile("outb %0, %1" : : "{al}" (val), "{dx}" (port));
+}
+
+fun outw(port: u16, val: u16): void {
+    asm volatile("outw %0, %1" : : "{ax}" (val), "{dx}" (port));
+}
+
+fun outl(port: u16, val: u32): void {
+    asm volatile("outl %0, %1" : : "{eax}" (val), "{dx}" (port));
+}
+
+// --- MMIO helpers ---
+
+fun mmio_read8(addr: *volatile u8): u8 {
+    return *addr;
+}
+
+fun mmio_write8(addr: *volatile u8, val: u8): void {
+    *addr = val;
+}
+
+fun mmio_read16(addr: *volatile u16): u16 {
+    return *addr;
+}
+
+fun mmio_write16(addr: *volatile u16, val: u16): void {
+    *addr = val;
+}
+
+fun mmio_read32(addr: *volatile u32): u32 {
+    return *addr;
+}
+
+fun mmio_write32(addr: *volatile u32, val: u32): void {
+    *addr = val;
+}
+
+// --- Serial / COM ports ---
+
+fun com_init(port: u16): void {
+    outb(port + 1 as u16, 0x00);
+    outb(port + 3 as u16, 0x80);
+    outb(port + 0 as u16, 0x03);
+    outb(port + 1 as u16, 0x00);
+    outb(port + 3 as u16, 0x03);
+    outb(port + 2 as u16, 0xC7);
+    outb(port + 4 as u16, 0x0B);
+}
+
+fun com_putchar(port: u16, c: u8): void {
+    set lsr: u8 = 0;
+    loop {
+        lsr = inb(port + 5 as u16);
+        if (lsr & 0x20) != 0 {
+            break;
+        }
+    }
+    outb(port, c);
+}
+
+fun com_puts(port: u16, s: *u8): void {
+    set c: u8 = *s;
+    while c != 0 {
+        com_putchar(port, c);
+        s = s + 1;
+        c = *s;
+    }
+}
+
+fun com_getchar(port: u16): u8 {
+    set lsr: u8 = 0;
+    loop {
+        lsr = inb(port + 5 as u16);
+        if (lsr & 0x01) != 0 {
+            break;
+        }
+    }
+    return inb(port);
+}
+
+fun com_is_transmit_empty(port: u16): bool {
+    set lsr: u8 = inb(port + 5 as u16);
+    return lsr & 0x20 != 0;
+}

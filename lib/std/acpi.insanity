@@ -1,0 +1,103 @@
+// ACPI (ACPI table discovery)
+
+struct rsdp {
+    signature: [u8; 8];
+    checksum: u8;
+    oem_id: [u8; 6];
+    revision: u8;
+    rsdt_address: u32;
+    xsdt_address: u64;
+}
+
+struct sdt_header {
+    signature: [u8; 4];
+    length: u32;
+    revision: u8;
+    checksum: u8;
+    oem_id: [u8; 6];
+    oem_table_id: [u8; 8];
+    oem_revision: u32;
+    creator_id: u32;
+    creator_revision: u32;
+}
+
+fun acpi_find_rsdp(): *rsdp {
+    set addr: u64 = 0xE0000;
+    while addr < 0x100000 {
+        set p: *rsdp = addr as *rsdp;
+        if p.signature[0] == 0x52 {
+            if p.signature[1] == 0x53 {
+                if p.signature[2] == 0x44 {
+                    if p.signature[3] == 0x20 {
+                        if p.signature[4] == 0x50 {
+                            if p.signature[5] == 0x54 {
+                                if p.signature[6] == 0x52 {
+                                    if p.signature[7] == 0x20 {
+                                        return p;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        addr = addr + 16;
+    }
+    return 0 as *rsdp;
+}
+
+fun acpi_checksum(buf: *u8, length: u32): u8 {
+    set sum: u32 = 0;
+    set i: u32 = 0;
+    while i < length {
+        sum = sum + buf[i] as u32;
+        i = i + 1;
+    }
+    return (sum & 0xFF) as u8;
+}
+
+fun acpi_find_table(signature: u32, index: u32): *sdt_header {
+    set r: *rsdp = acpi_find_rsdp();
+    if r == 0 {
+        return 0 as *sdt_header;
+    }
+    if r.revision >= 2 {
+        set xsdt: *sdt_header = r.xsdt_address as *sdt_header;
+        if xsdt == 0 {
+            return 0 as *sdt_header;
+        }
+        set count: u32 = (xsdt.length - sizeof(sdt_header)) / 8;
+        if index >= count {
+            return 0 as *sdt_header;
+        }
+        set entry_addr: u64 = r.xsdt_address + sizeof(sdt_header) + (index as u64) * 8;
+        set table_addr: *u64 = entry_addr as *u64;
+        return *table_addr as *sdt_header;
+    }
+    set rsdt: *sdt_header = r.rsdt_address as *sdt_header;
+    if rsdt == 0 {
+        return 0 as *sdt_header;
+    }
+    set count2: u32 = (rsdt.length - sizeof(sdt_header)) / 4;
+    set i: u32 = 0;
+    while i < count2 {
+        set entry_addr2: u64 = r.rsdt_address + sizeof(sdt_header) + (i as u64) * 4;
+        set tbl: *sdt_header = *(entry_addr2 as *u32) as *sdt_header;
+        if tbl != 0 {
+            if *(tbl as *u32) == signature {
+                return tbl;
+            }
+        }
+        i = i + 1;
+    }
+    return 0 as *sdt_header;
+}
+
+fun acpi_get_fadt(): *sdt_header {
+    return acpi_find_table(0x54444146, 0);
+}
+
+fun acpi_get_madt(): *sdt_header {
+    return acpi_find_table(0x43495041, 0);
+}

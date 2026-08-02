@@ -1,0 +1,60 @@
+// x86_64 Architecture
+
+fun halt(): void {
+    asm("hlt");
+}
+
+fun cli(): void {
+    asm("cli");
+}
+
+fun sti(): void {
+    asm("sti");
+}
+
+fun nop(): void {
+    asm("nop");
+}
+
+// --- CPUID ---
+
+fun cpuid(eax_in: u32, ecx_in: u32): u32 {
+    asm volatile("cpuid" : : "{eax}" (eax_in), "{ecx}" (ecx_in));
+    set out: u32 = 0;
+    asm volatile("mov %eax, %0" : "={eax}" (out));
+    return out;
+}
+
+fun cpuid_ebx(eax_in: u32, ecx_in: u32): u32 {
+    asm volatile("cpuid" : : "{eax}" (eax_in), "{ecx}" (ecx_in));
+    set out: u32 = 0;
+    asm volatile("mov %ebx, %0" : "={ebx}" (out));
+    return out;
+}
+
+fun cpuid_ecx(eax_in: u32, ecx_in: u32): u32 {
+    asm volatile("cpuid" : : "{eax}" (eax_in), "{ecx}" (ecx_in));
+    set out: u32 = 0;
+    asm volatile("mov %ecx, %0" : "={ecx}" (out));
+    return out;
+}
+
+fun cpuid_edx(eax_in: u32, ecx_in: u32): u32 {
+    asm volatile("cpuid" : : "{eax}" (eax_in), "{ecx}" (ecx_in));
+    set out: u32 = 0;
+    asm volatile("mov %edx, %0" : "={edx}" (out));
+    return out;
+}
+
+// --- Time-Stamp Counter ---
+
+fun rdtsc(): u64 {
+    asm volatile("rdtsc");
+    set lo: u32 = 0;
+    set hi: u32 = 0;
+    asm volatile("mov %eax, %0" : "={eax}" (lo));
+    asm volatile("mov %edx, %0" : "={edx}" (hi));
+    set res: u64 = (hi as u64) << 32;
+    res = res | lo as u64;
+    return res;
+}

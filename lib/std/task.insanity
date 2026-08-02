@@ -1,0 +1,74 @@
+// Cooperative task scheduler
+
+use "ds/list";
+use "std/mem";
+
+struct task {
+    pid: u32;
+    state: u32;
+    stack: *u8;
+    entry: *u8;
+    arg: *u8;
+}
+
+set task_queue: *ds_list_list_node;
+set next_pid: u32 = 1;
+set current_task: *task;
+
+fun sched_init(): void {
+    task_queue = ds_list_list_create();
+    current_task = 0 as *task;
+}
+
+fun sched_create(entry: *u8, stack: *u8, arg: *u8): *task {
+    set t: *task = std_mem_kalloc(sizeof(task)) as *task;
+    t.pid = next_pid;
+    next_pid = next_pid + 1;
+    t.state = 0;
+    t.stack = stack;
+    t.entry = entry;
+    t.arg = arg;
+    ds_list_list_push(&task_queue, t as *u8);
+    return t;
+}
+
+fun sched_current(): *task {
+    return current_task;
+}
+
+fun sched_pid(): u32 {
+    if current_task == 0 {
+        return 0;
+    }
+    return current_task.pid;
+}
+
+fun sched_yield(): void {
+    if task_queue == 0 {
+        return;
+    }
+    set data: *u8 = ds_list_list_pop(&task_queue);
+    if data == 0 {
+        return;
+    }
+    current_task = data as *task;
+    ds_list_list_push(&task_queue, data);
+}
+
+fun sched_remove(t: *task): void {
+    ds_list_list_remove(&task_queue, t as *u8);
+}
+
+fun sched_count(): u32 {
+    set count: u32 = 0;
+    set cur: *ds_list_list_node = task_queue;
+    while cur != 0 {
+        count = count + 1;
+        cur = cur.next;
+    }
+    return count;
+}
+
+fun sched_wakeup(t: *task): void {
+    t.state = 0;
+}

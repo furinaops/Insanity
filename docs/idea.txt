@@ -1,3 +1,5 @@
+My original idea tbh
+
 this is the original idea about a compiled low level language named as "Insanity". This low level language aims for the best performancelike to bare metal control with the most minimal syntax possible. Yeah this sounds "insane" but that's what i want to make it. this language main aim is minimal syntax, more priortizing than pure low level control. this language should be statically typed not dynamincally because python is dynamically typed and it is confusing. I have few ideas about the syntax or whatsoever:-
 
 ``

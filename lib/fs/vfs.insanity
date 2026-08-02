@@ -1,0 +1,119 @@
+// Virtual filesystem (inode and mount abstraction)
+
+use "std/mem";
+use "ds/list";
+
+struct inode {
+    ino: u32;
+    mode: u32;
+    size: u64;
+    data: *u8;
+}
+
+struct file {
+    inode_ptr: *inode;
+    offset: u64;
+    flags: u32;
+}
+
+struct mount {
+    source: *u8;
+    target: *u8;
+    fs_type: *u8;
+    root: *inode;
+}
+
+set mounts: [mount; 8];
+set mount_count: u32;
+
+fun vfs_mount(source: *u8, target: *u8, fs_type: *u8, root: *inode): int {
+    if mount_count >= 8 {
+        return -1;
+    }
+    set m: *mount = &mounts[mount_count];
+    m.source = source;
+    m.target = target;
+    m.fs_type = fs_type;
+    m.root = root;
+    mount_count = mount_count + 1;
+    return 0;
+}
+
+fun vfs_unmount(source: *u8): int {
+    set i: u32 = 0;
+    while i < mount_count {
+        if mounts[i].source == source {
+            set j: u32 = i;
+            while j + 1 < mount_count {
+                mounts[j] = mounts[j + 1];
+                j = j + 1;
+            }
+            mount_count = mount_count - 1;
+            return 0;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fun vfs_get_root(target: *u8): *inode {
+    set i: u32 = 0;
+    while i < mount_count {
+        if mounts[i].target == target {
+            return mounts[i].root;
+        }
+        i = i + 1;
+    }
+    return 0 as *inode;
+}
+
+fun vfs_mount_count(): u32 {
+    return mount_count;
+}
+
+fun file_open(node: *inode, flags: u32): *file {
+    set f: *file = std_mem_kalloc(sizeof(file)) as *file;
+    f.inode_ptr = node;
+    f.offset = 0;
+    f.flags = flags;
+    return f;
+}
+
+fun file_close(f: *file): void {
+    std_mem_kfree(f as *u8);
+}
+
+fun file_read(f: *file, buf: *u8, count: u64): u64 {
+    set node: *inode = f.inode_ptr;
+    if node == 0 {
+        return 0;
+    }
+    set remaining: u64 = node.size - f.offset;
+    if count > remaining {
+        count = remaining;
+    }
+    set i: u64 = 0;
+    while i < count {
+        buf[i] = node.data[f.offset + i];
+        i = i + 1;
+    }
+    f.offset = f.offset + count;
+    return count;
+}
+
+fun file_write(f: *file, buf: *u8, count: u64): u64 {
+    set node: *inode = f.inode_ptr;
+    if node == 0 {
+        return 0;
+    }
+    set i: u64 = 0;
+    while i < count {
+        node.data[f.offset + i] = buf[i];
+        i = i + 1;
+    }
+    f.offset = f.offset + count;
+    if f.offset > node.size {
+        node.size = f.offset;
+    }
+    return count;
+}
