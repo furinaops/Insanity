@@ -17,8 +17,12 @@ add_executable(insanity_ir
 
 set_target_properties(insanity_ir PROPERTIES OUTPUT_NAME insanity-ir)
 
-target_include_directories(insanity_ir PRIVATE include)
+target_include_directories(insanity_ir PRIVATE include ${LLVM_INCLUDE_DIRS})
 
 add_compile_definitions(${LLVM_DEFINITIONS})
 
-target_link_libraries(insanity_ir PRIVATE LLVM)
+if(TARGET LLVM)
+  target_link_libraries(insanity_ir PRIVATE LLVM)
+else()
+  target_link_libraries(insanity_ir PRIVATE ${LLVM_LIBRARIES})
+endif()
