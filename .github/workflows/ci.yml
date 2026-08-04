@@ -20,7 +20,10 @@ jobs:
           chmod +x llvm.sh
           sudo ./llvm.sh ${{ env.LLVM_VERSION }}
           sudo apt-get update
-          sudo apt-get install -y llvm-${{ env.LLVM_VERSION }}-dev cmake
+          sudo apt-get install -y \
+            llvm-${{ env.LLVM_VERSION }}-dev \
+            libpolly-${{ env.LLVM_VERSION }}-dev \
+            cmake
 
       - name: Setup Rust (stable)
         uses: dtolnay/rust-toolchain@stable
