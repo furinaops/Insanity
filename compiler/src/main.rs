@@ -1,6 +1,7 @@
 mod ast;
 mod codegen;
 mod error;
+mod ir_emit;
 mod lexer;
 mod parser_helpers;
 mod sema;
@@ -22,10 +23,12 @@ fn main() {
     let args: Vec<String> = env::args().collect();
 
     if args.len() < 2 {
-        eprintln!("Usage: insane --f <file> [--b <output>] [--freestanding] [--linker <ld>]");
+        eprintln!("Usage: insane --f <file> [--b <output>] [--freestanding] [--linker <ld>] [--backend inkwell]");
         eprintln!("   or: insanity build <file> -o <output>");
         eprintln!("   or: insanity check <file>");
         eprintln!("   or: insanity emit-ir <file>");
+        eprintln!("   or: insanity emit-custom-ir <file>");
+        eprintln!("   or: insanity ir lower <file> [-o <out>]");
         std::process::exit(1);
     }
 
@@ -35,6 +38,8 @@ fn main() {
         "build" => cmd_build(&args),
         "check" => cmd_check(&args),
         "emit-ir" => cmd_emit_ir(&args),
+        "emit-custom-ir" => cmd_emit_custom_ir(&args),
+        "ir" => cmd_ir(&args),
         "help" | "--help" | "-h" => help(),
         "--f" => cmd_insane(&args),
         _ => {
@@ -52,11 +57,16 @@ fn help() {
     println!("  --b <output>                  Output binary (default: a.out)");
     println!("  --freestanding                Build without libc (kernel mode)");
     println!("  --linker <file>               Custom linker script");
+    println!("  --backend <bk>                Codegen backend: cpp (default) or inkwell");
+    println!("  --ir-tool <path>              Path to the insanity-ir tool (cpp backend)");
+    println!("  --obj <file>                  Link an additional object file (repeatable)");
     println!();
     println!("Commands:");
     println!("  build <file> -o <output>      Compile to native binary (legacy)");
     println!("  check <file>                  Lex + parse + type-check only");
-    println!("  emit-ir <file>                Print LLVM IR");
+    println!("  emit-ir <file>                Print LLVM IR (inkwell)");
+    println!("  emit-custom-ir <file>         Print custom .insanity-ir text");
+    println!("  ir lower <file> [-o <out>]    Lower level-1 IR (.insanity or .insanity-ir) to level-2 LLVM IR");
 }
 
 fn cmd_insane(args: &[String]) {
@@ -82,20 +92,30 @@ fn cmd_insane(args: &[String]) {
         Err(_) => std::process::exit(1),
     };
 
-    let context = Context::create();
-    let mut codegen = codegen::CodeGen::new(&context, "insanity_program", freestanding);
-
-    if let Err(diags) = codegen.compile(&prog) {
-        for d in &diags {
-            eprintln!("error: {}", d.message);
-        }
-        std::process::exit(1);
-    }
-
     let obj_path = format!("{}.o", output_file);
-    if let Err(e) = codegen.emit_object(&obj_path) {
-        eprintln!("codegen error: {}", e);
-        std::process::exit(1);
+
+    let backend_inkwell = get_flag(args, "--backend").as_deref() == Some("inkwell");
+    if backend_inkwell {
+        let context = Context::create();
+        let mut codegen = codegen::CodeGen::new(&context, "insanity_program", freestanding);
+
+        if let Err(diags) = codegen.compile(&prog) {
+            for d in &diags {
+                eprintln!("error: {}", d.message);
+            }
+            std::process::exit(1);
+        }
+
+        if let Err(e) = codegen.emit_object(&obj_path) {
+            eprintln!("codegen error: {}", e);
+            std::process::exit(1);
+        }
+    } else {
+        let ir_text = ir_emit::IrEmitter::emit(&prog, freestanding);
+        if let Err(e) = emit_object_cpp(&ir_text, &obj_path, args) {
+            eprintln!("codegen error: {}", e);
+            std::process::exit(1);
+        }
     }
 
     if freestanding {
@@ -272,17 +292,36 @@ fn lib_dir(path: &str, base_dir: &Option<String>) -> String {
 }
 
 fn load_library(path: &str, _base_dir: &Option<String>) -> Result<ast::Program, ()> {
-    // Search paths: ./lib/, ../lib/, and absolute from project root
+    // Search paths: CWD-relative, parent-relative, $INSANITY_LIB, exe-relative
     let candidates = vec![
         format!("lib/{}.insanity", path),
         format!("../lib/{}.insanity", path),
-        format!("/home/aarav/Insanity/lib/{}.insanity", path),
     ];
+    let candidates = match env::var("INSANITY_LIB") {
+        Ok(dir) if !dir.is_empty() => {
+            let mut v = candidates;
+            v.push(format!("{}/lib/{}.insanity", dir, path));
+            v
+        }
+        _ => candidates,
+    };
+    let candidates = if let Ok(exe_path) = env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let mut v = candidates;
+            v.push(exe_dir.join("lib").join(format!("{}.insanity", path)).to_string_lossy().to_string());
+            v.push(exe_dir.join("../lib").join(format!("{}.insanity", path)).to_string_lossy().to_string());
+            v
+        } else {
+            candidates
+        }
+    } else {
+        candidates
+    };
 
     let source = candidates.iter()
         .find_map(|c| fs::read_to_string(c).ok())
         .ok_or_else(|| {
-            eprintln!("error: library '{}' not found", path);
+            eprintln!("error: library '{}' not found (looked in: {})", path, candidates.join(", "));
         })?;
 
     parser::ProgramParser::new()
@@ -569,6 +608,191 @@ fn cmd_emit_ir(args: &[String]) {
     }
 
     println!("{}", codegen.emit_ir());
+}
+
+fn cmd_emit_custom_ir(args: &[String]) {
+    if args.len() < 3 {
+        eprintln!("Usage: insanity emit-custom-ir <file>");
+        std::process::exit(1);
+    }
+
+    let input_file = &args[2];
+    let source = match fs::read_to_string(input_file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: could not read '{}': {}", input_file, e);
+            std::process::exit(1);
+        }
+    };
+
+    let prog = match compile_source(&source) {
+        Ok(p) => p,
+        Err(_) => std::process::exit(1),
+    };
+
+    let freestanding = has_flag(args, "--freestanding");
+    print!("{}", ir_emit::IrEmitter::emit(&prog, freestanding));
+}
+
+fn cmd_ir(args: &[String]) {
+    if args.len() < 3 {
+        eprintln!("Usage: insanity ir lower <file> [-o <out>] [--freestanding]");
+        std::process::exit(1);
+    }
+    match args[2].as_str() {
+        "lower" => cmd_ir_lower(args),
+        "help" | "--help" | "-h" => {
+            eprintln!("Usage: insanity ir lower <file> [-o <out>] [--freestanding]");
+            eprintln!("  <file> is a .insanity source or a level-1 .insanity-ir file.");
+            eprintln!("  Lowers level-1 IR to level-2 LLVM IR text via the insanity-ir tool.");
+        }
+        other => {
+            eprintln!("error: unknown ir subcommand '{}' (use: lower)", other);
+            std::process::exit(1);
+        }
+    }
+}
+
+fn cmd_ir_lower(args: &[String]) {
+    if args.len() < 4 {
+        eprintln!("Usage: insanity ir lower <file> [-o <out>] [--freestanding]");
+        std::process::exit(1);
+    }
+
+    let input_file = &args[3];
+    let out_file = get_flag(args, "-o");
+    let freestanding = has_flag(args, "--freestanding");
+
+    let raw = match fs::read_to_string(input_file) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: could not read '{}': {}", input_file, e);
+            std::process::exit(1);
+        }
+    };
+
+    let is_level1 = input_file.ends_with(".insanity-ir")
+        || (!input_file.ends_with(".insanity")
+            && raw.lines().find(|l| !l.trim().is_empty() && !l.trim().starts_with("//"))
+                .map_or(false, |l| l.trim().starts_with("module ")));
+
+    let ir_text = if is_level1 {
+        raw
+    } else {
+        let prog = match compile_source(&raw) {
+            Ok(p) => p,
+            Err(_) => std::process::exit(1),
+        };
+        ir_emit::IrEmitter::emit(&prog, freestanding)
+    };
+
+    let tool = match find_ir_tool(args) {
+        Some(t) => t,
+        None => {
+            eprintln!("error: cannot find 'insanity-ir' tool (use --ir-tool or set INSANITY_IR_TOOL)");
+            std::process::exit(1);
+        }
+    };
+
+    let pid = std::process::id();
+    let ir_path = env::temp_dir().join(format!("insanity_level1_{}.insanity-ir", pid));
+    let llvm_path = env::temp_dir().join(format!("insanity_level2_{}.ll", pid));
+
+    if let Err(e) = fs::write(&ir_path, &ir_text) {
+        eprintln!("error: failed to write temp IR file: {}", e);
+        std::process::exit(1);
+    }
+
+    let mut tool_cmd = Command::new(&tool);
+    tool_cmd.arg("--emit-llvm").arg(&llvm_path);
+    if freestanding {
+        tool_cmd.arg("--freestanding");
+    }
+    tool_cmd.arg(&ir_path);
+
+    let output = match tool_cmd.output() {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("error: failed to run '{}': {}", tool, e);
+            std::process::exit(1);
+        }
+    };
+
+    let _ = fs::remove_file(&ir_path);
+
+    if !output.status.success() {
+        eprintln!(
+            "error: '{}' failed: {}{}",
+            tool,
+            String::from_utf8_lossy(&output.stdout).trim(),
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+        std::process::exit(1);
+    }
+
+    let llvm_ir = match fs::read_to_string(&llvm_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("error: could not read '{}': {}", llvm_path.display(), e);
+            std::process::exit(1);
+        }
+    };
+    let _ = fs::remove_file(&llvm_path);
+
+    match out_file {
+        Some(path) => {
+            if let Err(e) = fs::write(&path, &llvm_ir) {
+                eprintln!("error: could not write '{}': {}", path, e);
+                std::process::exit(1);
+            }
+            println!("lowered: {} -> {} (LLVM IR)", input_file, path);
+        }
+        None => print!("{}", llvm_ir),
+    }
+}
+
+fn find_ir_tool(args: &[String]) -> Option<String> {
+    if let Some(t) = get_flag(args, "--ir-tool") {
+        return Some(t);
+    }
+    if let Ok(t) = env::var("INSANITY_IR_TOOL") {
+        return Some(t);
+    }
+    let in_path = env::var("PATH")
+        .map(|p| p.split(':').any(|d| Path::new(d).join("insanity-ir").exists()))
+        .unwrap_or(false);
+    if in_path {
+        return Some("insanity-ir".to_string());
+    }
+    None
+}
+
+fn emit_object_cpp(ir_text: &str, obj_path: &str, args: &[String]) -> Result<(), String> {
+    let tool = find_ir_tool(args)
+        .ok_or_else(|| "cannot find 'insanity-ir' tool (use --ir-tool or set INSANITY_IR_TOOL)".to_string())?;
+
+    let ir_path = env::temp_dir().join(format!("insanity_custom_ir_{}.insanity-ir", std::process::id()));
+    fs::write(&ir_path, ir_text).map_err(|e| format!("failed to write temp IR file: {}", e))?;
+
+    let output = Command::new(&tool)
+        .arg("--emit-obj")
+        .arg(obj_path)
+        .arg(&ir_path)
+        .output()
+        .map_err(|e| format!("failed to run '{}': {}", tool, e))?;
+
+    if !output.status.success() {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "'{}' failed: {}{}",
+            tool,
+            stdout.trim(),
+            stderr.trim()
+        ));
+    }
+
+    Ok(())
 }
 
 fn parse_build_args(args: &[String]) -> (String, String) {

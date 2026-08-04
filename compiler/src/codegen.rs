@@ -177,7 +177,10 @@ impl<'ctx> CodeGen<'ctx> {
         let llvm_ty = self.llvm_type(ty);
         let init_val = match init {
             Some(expr) => {
-                let val = self.compile_expr(expr);
+                let val = match self.const_fold_expr(expr) {
+                    Some(v) => v,
+                    None => self.compile_expr(expr),
+                };
                 let val = match (val, llvm_ty) {
                     (BasicValueEnum::IntValue(v), BasicTypeEnum::IntType(t)) => {
                         let vw = v.get_type().get_bit_width();
@@ -189,6 +192,24 @@ impl<'ctx> CodeGen<'ctx> {
                         } else {
                             val
                         }
+                    }
+                    (BasicValueEnum::FloatValue(v), BasicTypeEnum::FloatType(t)) => {
+                        let vw = v.get_type().get_bit_width();
+                        let tw = t.get_bit_width();
+                        if vw != tw {
+                            let f = v.get_constant().map_or(0.0, |(f, _)| f);
+                            t.const_float(f).into()
+                        } else {
+                            val
+                        }
+                    }
+                    (BasicValueEnum::IntValue(v), BasicTypeEnum::FloatType(t)) => {
+                        let iv = v.get_sign_extended_constant().unwrap_or(0);
+                        t.const_float(iv as f64).into()
+                    }
+                    (BasicValueEnum::FloatValue(v), BasicTypeEnum::IntType(t)) => {
+                        let f = v.get_constant().map_or(0.0, |(f, _)| f);
+                        t.const_int(f as i64 as u64, false).into()
                     }
                     _ => val,
                 };
@@ -219,6 +240,104 @@ impl<'ctx> CodeGen<'ctx> {
                 Attribute::Used => { global.set_linkage(inkwell::module::Linkage::Internal); }
                 _ => {}
             }
+        }
+    }
+
+    // Constant-fold an expression for use as a global initializer. Returns
+    // None when the expression cannot be folded into a constant (identifiers,
+    // calls, etc.); the caller then falls back to compile_expr. Constant
+    // arithmetic mirrors compile_binary_op/compile_expr semantics: literals are
+    // i64 (ints) / f64 (floats), arithmetic wraps, comparisons/logical ops
+    // widen to i32, and shifts are logical.
+    fn const_fold_expr(&self, expr: &Expr) -> Option<BasicValueEnum<'ctx>> {
+        match expr {
+            Expr::IntLiteral(v) => Some(self.context.i64_type().const_int(*v as u64, false).into()),
+            Expr::FloatLiteral(v) => Some(self.context.f64_type().const_float(*v).into()),
+            Expr::BoolLiteral(v) => Some(self.context.bool_type().const_int(if *v { 1 } else { 0 }, false).into()),
+            Expr::Not(inner) => {
+                let v = self.const_fold_int(inner)?;
+                let b = if v == 0 { 1i64 } else { 0i64 };
+                Some(self.context.i32_type().const_int(b as u64, false).into())
+            }
+            Expr::BitNot(inner) => {
+                let v = self.const_fold_int(inner)?;
+                Some(self.context.i64_type().const_int((!v) as u64, false).into())
+            }
+            Expr::Cast { expr: inner, ty } => {
+                let v = self.const_fold_expr(inner)?;
+                let target_ty = self.llvm_type(ty);
+                match (v, target_ty) {
+                    (BasicValueEnum::IntValue(iv), BasicTypeEnum::IntType(t)) => {
+                        let src = iv.get_type().get_bit_width();
+                        let dst = t.get_bit_width();
+                        if src > dst {
+                            Some(iv.const_truncate(t).into())
+                        } else if src == dst {
+                            Some(v)
+                        } else {
+                            None
+                        }
+                    }
+                    (BasicValueEnum::IntValue(iv), BasicTypeEnum::FloatType(t)) => {
+                        let iv = iv.get_sign_extended_constant().unwrap_or(0);
+                        Some(t.const_float(iv as f64).into())
+                    }
+                    (BasicValueEnum::FloatValue(fv), BasicTypeEnum::IntType(t)) => {
+                        let f = fv.get_constant().map_or(0.0, |(f, _)| f);
+                        Some(t.const_int(f as i64 as u64, false).into())
+                    }
+                    (BasicValueEnum::FloatValue(fv), BasicTypeEnum::FloatType(t)) => {
+                        let f = fv.get_constant().map_or(0.0, |(f, _)| f);
+                        Some(t.const_float(f).into())
+                    }
+                    _ => None,
+                }
+            }
+            Expr::BinaryOp { lhs, op, rhs } => {
+                let l = self.const_fold_expr(lhs)?;
+                let r = self.const_fold_expr(rhs)?;
+                match (l, r) {
+                    (BasicValueEnum::IntValue(lv), BasicValueEnum::IntValue(rv)) => {
+                        let a = lv.get_sign_extended_constant()?;
+                        let b = rv.get_sign_extended_constant()?;
+                        let res: i64 = match op {
+                            BinOp::Add => a.wrapping_add(b),
+                            BinOp::Sub => a.wrapping_sub(b),
+                            BinOp::Mul => a.wrapping_mul(b),
+                            BinOp::Div => { if b == 0 { return None; } a.wrapping_div(b) }
+                            BinOp::Rem => { if b == 0 { return None; } a.wrapping_rem(b) }
+                            BinOp::Shl => { if b < 0 || b >= 64 { return None; } a.wrapping_shl(b as u32) }
+                            BinOp::Shr => { if b < 0 || b >= 64 { return None; } (a as u64).wrapping_shr(b as u32) as i64 }
+                            BinOp::BitAnd => a & b,
+                            BinOp::BitOr => a | b,
+                            BinOp::BitXor => a ^ b,
+                            BinOp::And => ((a != 0) && (b != 0)) as i64,
+                            BinOp::Or => ((a != 0) || (b != 0)) as i64,
+                            BinOp::Eq => (a == b) as i64,
+                            BinOp::Neq => (a != b) as i64,
+                            BinOp::Lt => (a < b) as i64,
+                            BinOp::Gt => (a > b) as i64,
+                            BinOp::Le => (a <= b) as i64,
+                            BinOp::Ge => (a >= b) as i64,
+                        };
+                        let ty = match op {
+                            BinOp::Eq | BinOp::Neq | BinOp::Lt | BinOp::Gt | BinOp::Le | BinOp::Ge
+                            | BinOp::And | BinOp::Or => self.context.i32_type(),
+                            _ => self.context.i64_type(),
+                        };
+                        Some(ty.const_int(res as u64, false).into())
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    fn const_fold_int(&self, expr: &Expr) -> Option<i64> {
+        match self.const_fold_expr(expr)? {
+            BasicValueEnum::IntValue(v) => v.get_sign_extended_constant(),
+            _ => None,
         }
     }
 
@@ -284,6 +403,23 @@ impl<'ctx> CodeGen<'ctx> {
                 } else {
                     val
                 }
+            }
+            (BasicValueEnum::FloatValue(v), BasicTypeEnum::FloatType(t)) => {
+                let src = v.get_type().get_bit_width();
+                let dst = t.get_bit_width();
+                if src > dst {
+                    self.builder.build_float_trunc(v, t, "ftrunc").unwrap().into()
+                } else if src < dst {
+                    self.builder.build_float_ext(v, t, "fext").unwrap().into()
+                } else {
+                    val
+                }
+            }
+            (BasicValueEnum::IntValue(v), BasicTypeEnum::FloatType(t)) => {
+                self.builder.build_signed_int_to_float(v, t, "inttofloat").unwrap().into()
+            }
+            (BasicValueEnum::FloatValue(v), BasicTypeEnum::IntType(t)) => {
+                self.builder.build_float_to_signed_int(v, t, "floattoint").unwrap().into()
             }
             _ => val,
         }
@@ -764,9 +900,14 @@ impl<'ctx> CodeGen<'ctx> {
                 }
                 BasicValueEnum::FloatValue(v) => {
                     let fmt = self.builder.build_global_string_ptr("%f", "fmt_float").unwrap();
+                    let promoted = if v.get_type().get_bit_width() == 32 {
+                        self.builder.build_float_ext(v, self.context.f64_type(), "print_fpext").unwrap()
+                    } else {
+                        v
+                    };
                     self.builder.build_call(
                         print_fn,
-                        &[fmt.as_pointer_value().into(), v.into()],
+                        &[fmt.as_pointer_value().into(), promoted.into()],
                         "print_call",
                     ).unwrap();
                 }

@@ -1,10 +1,12 @@
 # Insanity — Build Roadmap
 
+> **Historical planning document.** Written at project inception, before the compiler was built. The checkboxes below predate the actual implementation and are not a status tracker. For current status see `README.md` (§11 Roadmap, §9 Building from Source) and `docs/`. Notable divergences: the backend is now bi-layered (custom level-1 IR in `compiler/src/ir_emit.rs` lowered to level-2 LLVM IR by the C++ tool `ir/` by default, or in-process via inkwell), and the toolchain targets LLVM 22 (`inkwell` feature `llvm22-1`), not LLVM 18.
+
 **Language:** Insanity (compiled, statically typed, low-level, minimal syntax, no GC, manual memory management)
 **Frontend:** Rust
 **Parser:** LALRPOP (LALR(1) grammar generator)
-**Backend:** LLVM via inkwell (safe Rust bindings)
-**Output:** Native AOT binaries (`.insanity` → LLVM IR → `.o` → link → executable)
+**Backend:** LLVM via inkwell (safe Rust bindings) + C++ `insanity-ir` (custom IR lowerer)
+**Output:** Native AOT binaries (`.insanity` → level-1 IR → level-2 LLVM IR → `.o` → link → executable)
 
 ---
 

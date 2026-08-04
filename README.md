@@ -3,7 +3,8 @@
 **Version:** 0.1.0  
 **Paradigm:** Compiled, statically typed, low-level, imperative  
 **Memory management:** Manual (no garbage collector, no reference counting, no runtime)  
-**Backend:** LLVM 22 via inkwell  
+**IR:** Bi-layered — custom level-1 IR (text `.insanity-ir`) lowered to level-2 LLVM IR  
+**Backends:** C++ IR tool (`ir/`, default) and inkwell (`--backend inkwell`) — both emit LLVM 22  
 **Frontend:** Rust, LALRPOP (LALR(1) parser), Logos (lexer)  
 **Output:** Native AOT executables  
 **License:** Proprietary  
@@ -58,7 +59,6 @@
  12. [Design Decisions and Deviations](#12-design-decisions-and-deviations)
  13. [Future Work](#13-future-work)
  14. [Documentation](#14-documentation)
- 15. [Why Insanity Has No Custom IR](#15-why-insanity-has-no-custom-ir)
 
 ---
 
@@ -101,11 +101,11 @@ Every byte of memory is under the programmer's control — there is no runtime, 
 
 4. **Explicit over implicit** — Memory allocation, deallocation, and variable scoping are always visible in the source code. A `mem alloc` or `mem free` statement is always present where heap operations occur. There is no RAII, no destructors, no drop traits.
 
-5. **Single-pass compilation** — The compiler is designed to be simple and fast. The entire pipeline — lexing, parsing, semantic analysis, and code generation — is a series of linear traversals with no complex intermediate representations.
+5. **Simple, linear pipeline** — The compiler is designed to be simple and fast. The pipeline — lexing, parsing, semantic analysis, and code generation — is a series of linear traversals over a lightweight two-level IR (custom text IR → LLVM IR) with no optimizing optimizer passes.
 
 6. **No preprocessor** — There is no macro system, no `#include`, no conditional compilation, no preprocessor directives. The language is self-contained.
 
-7. **One program, one function** — Every program has exactly one function: `ini main()`. There are no user-defined functions, no function calls, no return values (beyond the implicit `main` return to the OS).
+7. **Functions with explicit entry points** — Programs define functions with `fun name(): type` and control the entry point (`main` for hosted programs, `_start` for freestanding/bare-metal). Libraries in `lib/` provide reusable functions.
 
 ### Why "Insanity"?
 
@@ -691,24 +691,30 @@ Source (.insanity)
        │ checked AST
        ▼
 ┌──────────────┐
-│  Codegen     │  inkwell 0.9 (LLVM 22 bindings)
-│ (codegen.rs) │  Produces: LLVM IR → .o object file
+│  IR emit     │  ir_emit.rs — level-1 custom IR (.insanity-ir)
+│ (ir_emit.rs) │  Produces: textual module in the level-1 format
+└──────┬───────┘
+       │ level-1 IR
+       ▼
+┌──────────────┐
+│  Lowering    │  insanity-ir (C++/LLVM 22) or inkwell — level-1 → level-2
+│  + Codegen   │  Produces: LLVM IR (emit-ir / ir lower) or .o object
 └──────┬───────┘
        │ .o file
        ▼
 ┌──────────────┐
-│   Linker     │  cc -no-pie
+│   Linker     │  cc -no-pie  (or ld for --freestanding)
 │  (main.rs)   │  Links .o + std/io.o + std/mem.o + libc
 └──────┬───────┘
        ▼
    Native executable
 ```
 
-The compiler runs as a sequence of phases with no intermediate representation beyond the AST. There is no optimization pass, no IR transformation, and no multi-stage compilation.
+The compiler runs as a sequence of phases over a **bi-layered IR**: the checked AST is serialized to a text level-1 IR (`emit-custom-ir`, `compiler/src/ir_emit.rs`), which is then lowered to level-2 LLVM IR. Lowering is done either by the C++ tool `ir/insanity-ir` (the default `cpp` backend) or in-process by inkwell (`--backend inkwell`); both produce the same native binaries. The `ir lower` subcommand exposes the level-1 → level-2 step standalone. See `docs/CUSTOM_IR.md` for the level-1 format and pipeline details.
 
 ### 4.2 Phase 1: Lexing
 
-**Source file:** `compiler/src/lexer.rs` (186 lines)
+**Source file:** `compiler/src/lexer.rs` (281 lines)
 
 The lexer uses the [Logos](https://docs.rs/logos/0.16) library, a zero-allocation, regex-based tokeniser that produces a `Token` enum.
 
@@ -753,7 +759,7 @@ Key details:
 
 ### 4.3 Phase 2: Parsing
 
-**Source file:** `compiler/src/parser.lalrpop` (264 lines)  
+**Source file:** `compiler/src/parser.lalrpop` (577 lines)  
 **Generator:** LALRPOP 0.23
 
 The grammar is a context-free LALR(1) grammar. LALRPOP generates a deterministic parser from the `.lalrpop` file at build time (via `build.rs`).
@@ -798,7 +804,7 @@ This approach avoids LALR(1) conflicts that would arise from operator-precedence
 
 #### AST (Abstract Syntax Tree)
 
-**Source file:** `compiler/src/ast.rs` (147 lines)
+**Source file:** `compiler/src/ast.rs` (304 lines)
 
 ```rust
 pub struct Program {
@@ -844,7 +850,7 @@ pub type Span = (usize, usize);
 
 ### 4.4 Phase 3: Semantic Analysis
 
-**Source files:** `compiler/src/sema.rs` (320 lines), `compiler/src/symbol.rs` (58 lines), `compiler/src/error.rs` (58 lines)
+**Source files:** `compiler/src/sema.rs` (654 lines), `compiler/src/symbol.rs` (69 lines), `compiler/src/error.rs` (58 lines)
 
 The semantic analyzer performs three passes on the AST (merged into a single traversal):
 
@@ -917,9 +923,20 @@ The `pretty_print` method formats diagnostics with source context:
 
 ### 4.5 Phase 4: Code Generation
 
-**Source file:** `compiler/src/codegen.rs` (558 lines)
+**Source file:** `compiler/src/codegen.rs` (1795 lines)
 
-The code generator uses [inkwell](https://docs.rs/inkwell/0.9) (safe Rust bindings for LLVM 22) to emit LLVM IR. It maintains:
+Insanity has two lowering backends that both target LLVM 22:
+
+- **Default (`--backend cpp`):** the front-end serializes the validated AST to
+  level-1 custom IR (`compiler/src/ir_emit.rs`), and the C++ tool `ir/insanity-ir`
+  lowers it to level-2 LLVM IR and emits the object file (see
+  `docs/CUSTOM_IR.md`).
+- **Opt-in (`--backend inkwell`):** the in-process inkwell codegen described
+  below.
+
+Both produce byte-identical native binaries.
+
+The inkwell code generator uses [inkwell](https://docs.rs/inkwell/0.9) (safe Rust bindings for LLVM 22) to emit LLVM IR. It maintains:
 
 - `context`: LLVM `Context` (owns all LLVM state).
 - `module`: LLVM `Module` (contains functions, globals, and metadata).
@@ -1069,8 +1086,25 @@ The compiler binary is named `insane` for everyday use, or `insanity-compiler` b
 ```bash
 insane --f source.insanity              # compile → a.out
 insane --f source.insanity --b output   # compile → output binary
+insane --f source.insanity --b output --backend inkwell   # use the inkwell backend
+insane --f source.insanity --b output --freestanding      # link for bare-metal (no libc)
+insane check source.insanity            # type-check only (no codegen)
+insane emit-custom-ir source.insanity   # print level-1 custom IR to stdout
+insane emit-ir source.insanity          # print level-2 LLVM IR to stdout
+insane ir lower source.insanity -o out.ll   # lower level-1 IR to level-2 LLVM IR (via insanity-ir)
 insane --help                           # print help
 ```
+
+Compilation flags:
+
+| Flag | Description |
+|------|-------------|
+| `-b <file>` | Output binary path (default `a.out`) |
+| `--backend <name>` | Codegen backend: `cpp` (default) or `inkwell` |
+| `--freestanding` | Link without libc (entry point `_start`, for OS kernels / bare metal) |
+| `--linker <file>` | Custom linker script (e.g. `kernel/kernel.ld`) |
+| `--obj <file>` | Link an additional object file (repeatable) |
+| `--ir-tool <path>` | Path to the `insanity-ir` level-1→level-2 tool |
 
 #### Legacy CLI
 
@@ -1093,6 +1127,8 @@ insanity help                                  # print help
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `INSANITY_STD` | Path to the `std/` directory containing `io.o` and `mem.o` | Auto-detected (see below) |
+| `INSANITY_IR_TOOL` | Path to the `insanity-ir` level-1→level-2 tool | `insanity-ir` on `PATH` |
+| `INSANITY_LIB` | Directory whose `lib/` subdirectory holds `.insanity` library sources | CWD-relative `lib/`, then `../lib/`, then exe-relative |
 
 ### 5.3 std/ Path Resolution
 
@@ -1415,6 +1451,8 @@ Scope boundaries:
 |-----------|---------|---------|
 | Rust toolchain | Nightly (edition 2024) | Compiler source compilation |
 | LLVM | 22.x | LLVM backend via inkwell |
+| LLVM C++ headers (`llvm-22-dev`) | 22.x | Building the `insanity-ir` C++ tool |
+| `cmake` | 3.16+ | Building the `insanity-ir` C++ tool |
 | `lld` | System default | LLVM linker dependency |
 | `cc` (gcc or clang) | System default | Linking the final binary |
 | `make` | System default | Building std/*.o |
@@ -1433,7 +1471,14 @@ cargo build --release
 # 3. Copy the binary to the project root
 cp target/release/insanity-compiler ../insane
 
-# 4. Build the standard library (if needed)
+# 4. Build the C++ IR tool (level-1 -> level-2 lowerer, default backend)
+#    Requires cmake and LLVM 22 C++ development headers.
+cd ../ir
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+# The tool lands at build/insanity-ir. Place it on $PATH or pass --ir-tool build/insanity-ir.
+
+# 5. Build the standard library (if needed)
 cd ../std
 cc -c io.c -o io.o
 cc -c mem.c -o mem.o
@@ -1462,10 +1507,14 @@ cd ..
 ./insane --f nonexistent.insanity
 # Expected: error message
 
-# Test LLVM IR emission
-./insane --f examples/hello.insanity --b /dev/null --print-ir
-# Or use legacy command:
-# insanity emit-ir examples/hello.insanity
+# Test level-1 custom IR emission
+./insane emit-custom-ir examples/hello.insanity | head
+
+# Test level-2 LLVM IR emission (inkwell backend)
+./insane emit-ir examples/hello.insanity | head
+
+# Test the C++ backend end-to-end
+./insane --f examples/hello.insanity --b hello_test --ir-tool ir/build/insanity-ir
 ```
 
 ---
@@ -1477,14 +1526,21 @@ Insanity/
 │
 ├── insane                      # Pre-built release binary (compiler executable)
 ├── ROADMAP.md                  # Build roadmap with phases, milestones, timeline
+├── .github/workflows/ci.yml    # GitHub Actions CI: build compiler + ir tool, run tests
 ├── .gitignore                  # Git ignore rules
 │
 ├── docs/                       # Design and development documentation
 │   ├── idea.txt                # Original language conception notes (raw ideas)
 │   ├── plan.md                 # Detailed language design plan with syntax evolution
+│   ├── CUSTOM_IR.md            # Level-1 custom IR design (format, lowering pipeline)
 │   ├── v2_PLAN.md              # Kernel-development roadmap (freestanding toolchain)
 │   ├── KERNEL.md               # Kernel dev status: what's done, planned, and left
 │   └── LIBS.md                 # Mini-wikipedia reference for every library in lib/
+│
+├── ir/                         # C++ IR tool: level-1 custom IR → level-2 LLVM IR
+│   ├── CMakeLists.txt          # CMake build (LLVM 22, target `insanity-ir`)
+│   ├── include/                # insanity_ir/ headers (parser, backend)
+│   └── src/                    # ir.cpp, llvm_backend.cpp, main.cpp (CLI: --emit-llvm, --emit-obj)
 │
 ├── kernel/                     # The Insanity kernel (x86-64)
 │   ├── boot32.S                # 32-bit → 64-bit assembly bootstrap (ELF entry)
@@ -1495,12 +1551,17 @@ Insanity/
 ├── lib/                        # Freestanding Insanity libraries (kernel stdlib)
 │   │                           # std/, arch/, dev/, ds/, fs/, kern/, net/ — see docs/LIBS.md
 │
-├── tests/                      # Compiler regression tests (freestanding builds)
+├── tests/                      # Compiler regression tests (freestanding `_start` builds)
+│   ├── test_struct.insanity    # Struct fields, pointers, nested field access
+│   ├── test_all.insanity       # Combined feature coverage
+│   ├── test_all_features.insanity
+│   └── test_kernel_struct.insanity
 │
 ├── examples/                   # Example .insanity programs
 │   ├── hello.insanity          # Hello world (minimal program)
 │   ├── sum.insanity            # Gauss sum 1..100 via formula
-│   └── mem.insanity            # Memory management demo (alloc, free, all)
+│   ├── mem.insanity            # Memory management demo (alloc, free, all)
+│   └── fun_test.insanity       # `fun main(): int` returning 42 (hosted smoke test)
 │
 ├── std/                        # Runtime C standard library
 │   ├── io.c                    # I/O functions (io_print_string, etc.)
@@ -1516,37 +1577,39 @@ Insanity/
     ├── build.rs                # Build script (LALRPOP grammar generation)
     │
     ├── src/
-    │   ├── main.rs             # CLI driver, compilation pipeline, linker integration (327 lines)
-    │   ├── lexer.rs            # Logos-based tokeniser — Token enum, TokenStream iterator (186 lines)
-    │   ├── parser.lalrpop      # LALRPOP LALR(1) grammar — 14 nonterminals, 36 productions (264 lines)
+    │   ├── main.rs             # CLI driver, compilation pipeline, linker integration (857 lines)
+    │   ├── lexer.rs            # Logos-based tokeniser — Token enum, TokenStream iterator (281 lines)
+    │   ├── parser.lalrpop      # LALRPOP LALR(1) grammar — 577 lines
     │   ├── parser.rs           # Generated parser (gitignored typically, output of LALRPOP)
-    │   ├── ast.rs              # AST definitions — Program, Stmt, Expr, Type, VarKind, etc. (147 lines)
-    │   ├── sema.rs             # Semantic analysis — scope resolution, type checking, mem rules (320 lines)
-    │   ├── codegen.rs          # LLVM IR code generation via inkwell — compile, emit, linking (558 lines)
+    │   ├── ast.rs              # AST definitions — Program, Stmt, Expr, Type, VarKind, etc. (304 lines)
+    │   ├── sema.rs             # Semantic analysis — scope resolution, type checking, mem rules (654 lines)
+    │   ├── codegen.rs          # LLVM IR code generation via inkwell — compile, emit, linking (1795 lines)
+    │   ├── ir_emit.rs          # Level-1 custom IR emitter (`.insanity-ir` text output, 582 lines)
     │   ├── error.rs            # Diagnostic struct, Severity enum, pretty-print formatting (58 lines)
-    │   └── symbol.rs           # Symbol table — scoped HashMap, declare/lookup/enter_scope/exit_scope (58 lines)
+    │   └── symbol.rs           # Symbol table — scoped HashMap, declare/lookup/enter_scope/exit_scope (69 lines)
     │
     ├── std/                    # Source for the C runtime library
     │   ├── io.c / io.h         # I/O C source
     │   └── mem.c / mem.h       # Memory C source
     │
-    └── tests/                  # Test directory (empty, reserved for future use)
 ```
 
 **File size summary:**
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| `codegen.rs` | 558 | Largest file — LLVM IR emission |
-| `main.rs` | 327 | CLI, pipeline orchestration, linker |
-| `sema.rs` | 320 | Semantic analysis, type checking |
-| `parser.lalrpop` | 264 | LALR(1) grammar specification |
-| `lexer.rs` | 186 | Tokeniser |
-| `ast.rs` | 147 | AST type definitions |
+| `codegen.rs` | 1795 | Largest file — inkwell LLVM IR emission |
+| `main.rs` | 857 | CLI, pipeline orchestration, linker, `ir lower` |
+| `sema.rs` | 654 | Semantic analysis, type checking |
+| `ir_emit.rs` | 582 | Level-1 custom IR emitter |
+| `ast.rs` | 304 | AST type definitions |
+| `lexer.rs` | 281 | Tokeniser |
+| `symbol.rs` | 69 | Symbol table |
 | `error.rs` | 58 | Diagnostic formatting |
-| `symbol.rs` | 58 | Symbol table |
 
-**Total compiler source: ~1,918 lines of Rust + 264 lines of LALRPOP grammar.**
+**Total compiler source: ~4,617 lines of Rust.**
+
+**IR tool (C++):** `ir/src/main.cpp` (CLI), `ir/src/ir.cpp` (level-1 parser), `ir/src/llvm_backend.cpp` (level-2 emission) — plus `ir/include/insanity_ir/` headers.
 
 ---
 
@@ -1621,9 +1684,9 @@ The project follows a phased build plan detailed in `ROADMAP.md`, with the kerne
 
 4. **`printf` over `write` syscall**: Using libc's `printf` provides formatted output without implementing integer-to-string conversion. This is a pragmatic choice for the MVP.
 
-5. **Single function only**: User-defined functions would require a calling convention, stack frame management, parameter passing, and return value handling. These are deferred to Phase 8.
+5. **User functions with explicit entry points**: `fun name(): type` declares a function; the linker resolves `main` (hosted) or `_start` (freestanding). Calling conventions, stack frames, and return values are handled by LLVM.
 
-6. **No `while`/`for` loops**: Loop constructs require LLVM `br` back-edges and PHI nodes for induction variables. Deferred to Phase 8.
+6. **No `while`/`for` loops**: Loop constructs require LLVM `br` back-edges and PHI nodes for induction variables. Deferred to a later phase.
 
 7. **LALRPOP over hand-written parser**: LALRPOP's LALR(1) algorithm provides unambiguous grammar specification with conflict detection at compile time. A hand-written recursive descent parser would be more flexible but more error-prone.
 
@@ -1672,18 +1735,6 @@ The `docs/` directory tracks the language, the kernel, and every library:
 | [`docs/idea.txt`](./docs/idea.txt) | Original conception notes |
 
 See also [`ROADMAP.md`](./ROADMAP.md) for the build roadmap.
-
----
-
-## 15. Why Insanity Has No Custom IR
-
-Insanity lowers its AST **directly to LLVM IR** (via inkwell) — there is no hand-rolled intermediate representation in between. This is a deliberate design decision, not a missing feature:
-
-- **Battle-tested codegen.** LLVM is a production-grade backend used by Rust, Clang, Zig, and Swift. Reusing it means Insanity inherits mature instruction selection, register allocation, and future architecture support for free, instead of re-inventing a compiler backend.
-- **Kernel-ready freestanding output.** The compiler can emit a plain object file (`--freestanding`) that links with `ld` and a custom linker script — this is exactly how the x86-64 kernel in `docs/KERNEL.md` is built and booted (GRUB multiboot2 + QEMU PVH).
-- **Inspectable and debuggable.** LLVM IR is a real, readable format: `insane emit-ir <file>` dumps exactly what machine code will be produced, which is invaluable when debugging a kernel with no OS underneath.
-
-The trade-off is accepted knowingly: a custom IR is only justified when you need target-independent, multi-pass optimizations designed in-house, or when rewriting the compiler in Insanity itself (self-hosting). At that point the IR would be a data structure *inside* Insanity — but for writing kernels, LLVM IR as a backend is fully sufficient.
 
 ---
 
