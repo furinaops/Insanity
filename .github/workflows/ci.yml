@@ -73,11 +73,11 @@ jobs:
       - name: Build + run hosted example (cpp and inkwell backends)
         run: |
           ./insane --f examples/fun_test.insanity --b /tmp/ex_cpp --ir-tool ir/build/insanity-ir
-          /tmp/ex_cpp
-          test $? -eq 42
+          /tmp/ex_cpp || rc_cpp=$?
+          test "${rc_cpp:-0}" -eq 42
           ./insane --f examples/fun_test.insanity --b /tmp/ex_ink --backend inkwell
-          /tmp/ex_ink
-          test $? -eq 42
+          /tmp/ex_ink || rc_ink=$?
+          test "${rc_ink:-0}" -eq 42
 
       - name: Lower level-1 IR to level-2 LLVM IR
         run: |
