@@ -1,3 +1,5 @@
+> **Note on this branch:** This branch is a preserved fork contributed by [siddhant-bayas](https://github.com/siddhant-bayas) via [PR #1](https://github.com/furinaops/Insanity/pull/1). It introduces a bi-layered custom IR and a C++ backend — impressive and well-crafted work. The PR was not merged into `main` due to an architectural mismatch with the project's long-term direction (leaning on LLVM directly for kernel development), but the contribution was too valuable to discard. This branch exists to acknowledge that effort and keep the work available for reference or future use.
+
 # The Insanity Programming Language
 
 **Version:** 0.1.0  
