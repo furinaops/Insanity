@@ -116,6 +116,8 @@ Every byte of memory is under the programmer's control — there is no runtime, 
 
 5. **Single-pass compilation** — The compiler is designed to be simple and fast. The entire pipeline — lexing, parsing, semantic analysis, and code generation — is a series of linear traversals with no complex intermediate representations.
 
+> **UPDATE:** Stale regarding optimization. The front-end is single-pass, but the backend emits LLVM IR (via inkwell) and, at `--opt 1/2/3`, runs LLVM's standard pass pipeline over that IR before machine-code emission. At the default `--opt 0` the claim holds exactly (raw lowering, no module-level optimization). See §4.5 "Optimization Pipeline (`--opt`)".
+
 6. **No preprocessor** — There is no macro system, no `#include`, no conditional compilation, no preprocessor directives. The language is self-contained.
 
 7. **One program, one function** — Every program has exactly one function: `ini main()`. There are no user-defined functions, no function calls, no return values (beyond the implicit `main` return to the OS).
@@ -632,7 +634,11 @@ The bang operator (`!`) is a prefix operator that sets a **priority** on `mem fr
 
 Each `!` increments an internal `u8` priority counter (range 0–255; 0 == no bang).
 
-**Current status**: The priority is parsed and stored in the AST but is **not** acted upon by the semantic analyzer or code generator. All allocations are freed regardless of priority. This is a reserved feature for future optimization passes where the compiler could use priority hints to:
+**Current status**: The priority is parsed and stored in the AST but is **not** acted upon by the semantic analyzer or code generator. All allocations are freed regardless of priority.
+
+> **UPDATE:** The bang-priority prefix on `mem free` is now a **deliberately unbound research surface** — the next research direction for dynamic manual memory management in a language. Its front-end contract is intentionally complete and frozen: `bangs` is lexed as a `!` run (parser.lalrpop:326), folded into `Stmt::MemFree { priority: u8 }` (0–255, 0 == no bang), then *stored and ignored*. Neither `sema.rs` nor `codegen.rs` reads the field (`priority: _` / `..`); every `mem free` unconditionally emits a `free()`. Keeping the operator in the grammar without binding semantics is deliberate: it lets experiments (urgency/deferral of deallocation, destruction-order guarantees, eager-vs-deferred `free`, lifetime/ownership models) be prototyped in prior art as a language question rather than a compiler optimization. Nothing above the AST should assume a meaning for it.
+
+What it could plausibly control, pending that research:
 
 - Reorder `mem free` operations (higher priority freed first).
 - Optimize register pressure around high-priority free sites.
@@ -735,7 +741,9 @@ Source (.insanity)
 
 > **UPDATE:** The pipeline is unchanged in shape, but there are now two output modes: the libc path above, and the **freestanding** path (`--freestanding`/`--linker`/`--obj`) which emits a bare `.o` linked with `ld`/a custom linker script — this is how the kernel under `kernel/` is built and booted (QEMU PVH; see `docs/KERNEL.md`). `main.rs` also resolves `use` library imports from `lib/` (see §5.2 for `INSANITY_LIB`).
 
-The compiler runs as a sequence of phases with no intermediate representation beyond the AST. There is no optimization pass, no IR transformation, and no multi-stage compilation.
+The compiler runs as a sequence of phases with no intermediate representation beyond the AST. There is no IR transformation and no multi-stage compilation.
+
+> **UPDATE:** Stale — the backend now emits LLVM IR and runs LLVM's new pass manager when `--opt` is above 0. The `default: 0` optimization level still matches this description (no module-level optimization passes); the `-O1/-O2/-O3` pipelines (mem2reg/SROA, inlining, GVN, loop unrolling/vectorization) run at `--opt 1/2/3` (see `CodeGen::emit_object` in `compiler/src/codegen.rs`).
 
 ### 4.2 Phase 1: Lexing
 
@@ -1067,10 +1075,9 @@ After code generation, the module is verified with `module.verify()`. If verific
 #### Object File Emission
 
 ```rust
-Target::initialize_native(&config)?;
 let target_machine = target.create_target_machine(
     &triple, "generic", "",
-    OptimizationLevel::Default,
+    self.opt_level,                       // OptimizationLevel from --opt
     RelocMode::Default,
     CodeModel::Default,
 )?;
@@ -1078,6 +1085,26 @@ target_machine.write_to_file(&module, FileType::Object, path)?;
 ```
 
 The target machine is configured for the native host. No cross-compilation support is implemented.
+
+#### Optimization Pipeline (`--opt`)
+
+At optimization levels above 0, the IR is first run through LLVM's new pass manager before object code is emitted (`CodeGen::emit_object` in `compiler/src/codegen.rs`):
+
+```rust
+if self.opt_level != OptimizationLevel::None {
+    let level = match self.opt_level { /* None→0, Less→1, Default→2, Aggressive→3 */ };
+    let pipeline = format!("default<O{}>", level);
+    let options = PassBuilderOptions::create();
+    self.module.run_passes(&pipeline, &target_machine, options)?;
+}
+```
+
+- The flags `--opt 0|1|2|3` map to `OptimizationLevel::None|Less|Default|Aggressive`, which are passed **both** to the pass manager (via the `default<O1|O2|O3>` pipeline string) and to the target machine's `create_target_machine` (driving backend codegen — instruction scheduling, register allocation effort, etc.).
+- The `default<O#>` pipeline is LLVM's canonical clang-equivalent pass set: `mem2reg`/`SROA` (promotes stack allocas to SSA registers), function inlining, GVN, licm + loop unrolling/vectorization, and dead-code elimination.
+- The default (`--opt 0`) is intentionally unoptimized and identical to the compiler's historical behavior — pure lowering, every variable a stack slot. This keeps `-O0` builds predictable and is the safe default while open codegen bugs (see §3.5) exist.
+- At `>0`, the module is still verified before optimization (`compile()`), and `run_passes` reports an error if the pipeline fails.
+
+Verified ad-hoc (five classic integer benchmarks — fib, nqueens, sieve, matmul, quicksort — built identically in Insanity/C/C++ and timed best-of-5 on x86-64): all produced byte-for-byte identical stdout at `-O0` and `-O2`, runtime dropped ~2–9× at `-O2` (to roughly parity with gcc `-O2`), and `kernel/kernel.insanity` (freestanding, `--freestanding --linker kernel/kernel.ld`) built and booted unchanged at `--opt 2`.
 
 ### 4.6 Phase 5: Linking
 
@@ -1110,10 +1137,13 @@ The compiler binary is named `insane` for everyday use, or `insanity-compiler` b
 ```bash
 insane --f source.insanity              # compile → a.out
 insane --f source.insanity --b output   # compile → output binary
+insane --f source.insanity --opt 2      # compile with LLVM -O2 pipeline
 insane --help                           # print help
 ```
 
 > **UPDATE:** The modern CLI also has freestanding/linker flags used for the kernel: `insane --f <file> --freestanding --linker kernel.ld -o kernel.elf` and `insane --f <file> --obj out.o` (emit bare object). See `compiler/src/main.rs`.
+
+> **UPDATE:** `--opt <0-3>` (default `0`) selects the LLVM optimization level. At `>0` the compiler runs LLVM's new pass manager pipeline (`default<O1|O2|O3>`) over the IR plus the backend's codegen at the matching level, so stack-allocated variables are promoted to registers, functions are inlined, and loops are unrolled/vectorized. At `0` (the default) no module-level passes run and machine code is emitted verbatim, which matches the compiler's historic behavior. Verified: the five integer benchmarks (fib, nqueens, sieve, matmul, quicksort) produce identical output at `-O0` and `-O2`, ~2–9× faster at `-O2`, and `kernel/kernel.insanity` (freestanding) builds and boots unchanged at `--opt 2`.
 
 #### Legacy CLI
 

@@ -80,6 +80,7 @@ cargo run -q --manifest-path compiler/Cargo.toml -- \
 Notes:
 
 - `--obj <file>` may be repeated; extra objects are placed on the `ld` command line *before* the compiler's generated `.o`, so they can satisfy symbols referenced by the Insanity code.
+- `--opt <0-3>` may be added to the same command (e.g. `--opt 2`). The kernel builds and boots identically optimized; unoptimized is the default to keep generated code fully predictable when poking MMIO.
 - The linker script must define `ENTRY(_bootstrap32)` (the assembly bootstrap). The compiler still requires the Insanity source to define `fun _start(): void` — the 64-bit entry the bootstrap far-jumps to.
 - The compiler emits the object to `<output>.o` and deletes it after a successful link.
 - The pre-built `./insane` binary at the repo root predates the kernel flags (`--freestanding`, `--linker`, `--obj`); rebuild it with `cargo build --release -p` (or use `cargo run`) for kernel builds.

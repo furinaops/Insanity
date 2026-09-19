@@ -17,6 +17,7 @@ use std::process::Command;
 
 use ast::{Expr, Stmt, Type};
 use inkwell::context::Context;
+use inkwell::OptimizationLevel;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -50,6 +51,7 @@ fn help() {
     println!("Options:");
     println!("  --f <file>                    Input .insanity file");
     println!("  --b <output>                  Output binary (default: a.out)");
+    println!("  --opt <0-3>                   LLVM optimization level (default: 0)");
     println!("  --freestanding                Build without libc (kernel mode)");
     println!("  --linker <file>               Custom linker script");
     println!();
@@ -83,7 +85,7 @@ fn cmd_insane(args: &[String]) {
     };
 
     let context = Context::create();
-    let mut codegen = codegen::CodeGen::new(&context, "insanity_program", freestanding);
+    let mut codegen = codegen::CodeGen::new(&context, "insanity_program", freestanding, get_opt_level(args));
 
     if let Err(diags) = codegen.compile(&prog) {
         for d in &diags {
@@ -171,6 +173,15 @@ fn get_flag(args: &[String], flag: &str) -> Option<String> {
         i += 1;
     }
     None
+}
+
+fn get_opt_level(args: &[String]) -> OptimizationLevel {
+    match get_flag(args, "--opt").as_deref() {
+        Some("1") => OptimizationLevel::Less,
+        Some("2") => OptimizationLevel::Default,
+        Some("3") => OptimizationLevel::Aggressive,
+        _ => OptimizationLevel::None,
+    }
 }
 
 fn get_all_flags(args: &[String], flag: &str) -> Vec<String> {
@@ -490,7 +501,7 @@ fn cmd_build(args: &[String]) {
     };
 
     let context = Context::create();
-    let mut codegen = codegen::CodeGen::new(&context, "insanity_program", false);
+    let mut codegen = codegen::CodeGen::new(&context, "insanity_program", false, get_opt_level(args));
 
     if let Err(diags) = codegen.compile(&prog) {
         for d in &diags {
@@ -576,7 +587,7 @@ fn cmd_emit_ir(args: &[String]) {
     };
 
     let context = Context::create();
-    let mut codegen = codegen::CodeGen::new(&context, "insanity_program", false);
+    let mut codegen = codegen::CodeGen::new(&context, "insanity_program", false, get_opt_level(args));
 
     if let Err(diags) = codegen.compile(&prog) {
         for d in &diags {

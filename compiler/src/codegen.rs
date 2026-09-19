@@ -10,6 +10,7 @@ use inkwell::basic_block::BasicBlock;
 use inkwell::values::{BasicMetadataValueEnum, BasicValueEnum, FunctionValue, IntValue, PointerValue};
 use inkwell::values::ValueKind;
 use inkwell::IntPredicate;
+use inkwell::passes::PassBuilderOptions;
 use inkwell::targets::{CodeModel, FileType, RelocMode, Target, TargetMachine};
 use inkwell::OptimizationLevel;
 use std::collections::HashMap;
@@ -32,6 +33,7 @@ pub struct CodeGen<'ctx> {
     terminated: bool,
     loop_exits: Vec<BasicBlock<'ctx>>,
     struct_map: HashMap<String, StructInfo<'ctx>>,
+    opt_level: OptimizationLevel,
 }
 
 struct VariableInfo<'ctx> {
@@ -41,7 +43,7 @@ struct VariableInfo<'ctx> {
 }
 
 impl<'ctx> CodeGen<'ctx> {
-    pub fn new(context: &'ctx Context, module_name: &str, freestanding: bool) -> Self {
+    pub fn new(context: &'ctx Context, module_name: &str, freestanding: bool, opt_level: OptimizationLevel) -> Self {
         let module = context.create_module(module_name);
         let builder = context.create_builder();
 
@@ -91,6 +93,7 @@ impl<'ctx> CodeGen<'ctx> {
             terminated: false,
             loop_exits: vec![],
             struct_map: HashMap::new(),
+            opt_level,
         }
     }
 
@@ -232,11 +235,25 @@ impl<'ctx> CodeGen<'ctx> {
                 &target_triple,
                 "generic",
                 "",
-                OptimizationLevel::Default,
+                self.opt_level,
                 RelocMode::Default,
                 CodeModel::Default,
             )
             .ok_or("failed to create target machine")?;
+
+        if self.opt_level != OptimizationLevel::None {
+            let level = match self.opt_level {
+                OptimizationLevel::None => 0,
+                OptimizationLevel::Less => 1,
+                OptimizationLevel::Default => 2,
+                OptimizationLevel::Aggressive => 3,
+            };
+            let pipeline = format!("default<O{}>", level);
+            let options = PassBuilderOptions::create();
+            self.module
+                .run_passes(&pipeline, &target_machine, options)
+                .map_err(|e| format!("optimization failed: {}", e))?;
+        }
 
         target_machine
             .write_to_file(&self.module, FileType::Object, std::path::Path::new(output_path))
