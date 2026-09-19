@@ -10,6 +10,17 @@
 
 ---
 
+> **UPDATE:** This README still documents the **v1 MVP** spec of Insanity. The
+> codebase has since grown well beyond it: user-defined `fun` functions with
+> parameters/returns/`return`, `struct`, pointers (`*T`, `*volatile T`), arrays,
+> the full integer family (`i8`–`i64`, `u8`–`u64`, `usize`), `while`/`loop`,
+> `use` library imports, `asm`, `sizeof`, attributes, hex literals, string
+> escape sequences, and freestanding `--freestanding` `_start` kernel builds
+> (an x86-64 kernel under `kernel/`). Every section that no longer matches the
+> code is flagged below with an inline marker reading **UPDATE:**. For the
+> current reality see `docs/KERNEL.md`, `docs/LIBS.md`, `docs/v2_PLAN.md`, and
+> the compiler sources in `compiler/src/`.
+
 ## Table of Contents
 
 1. [Overview](#1-overview)
@@ -80,6 +91,8 @@ Every byte of memory is under the programmer's control — there is no runtime, 
 | File extension | `.insanity` |
 | Keyword count | 14 keywords (ini, set, var, type, static, dynamic, mem, alloc, free, if, else, print, true, false) |
 
+> **UPDATE:** Now 25 keywords. `ini`, `set`, `var`, `type`, `static`, `dynamic`, `mem`, `alloc`, `free`, `if`, `else`, `print`, `true`, `false` plus `fun`, `return`, `asm`, `while`, `loop`, `volatile`, `break`, `struct`, `use`, `as`, `with`, `sizeof` (see `compiler/src/lexer.rs`, `compiler/src/parser.lalrpop`). Hex literals (`0x…`) and string escape sequences are also supported.
+
 ### Influences
 
 - **C** — manual memory management, no hidden allocation, direct compilation to native code, `malloc`/`free` semantics
@@ -106,6 +119,8 @@ Every byte of memory is under the programmer's control — there is no runtime, 
 6. **No preprocessor** — There is no macro system, no `#include`, no conditional compilation, no preprocessor directives. The language is self-contained.
 
 7. **One program, one function** — Every program has exactly one function: `ini main()`. There are no user-defined functions, no function calls, no return values (beyond the implicit `main` return to the OS).
+
+> **UPDATE:** Obsolete. Multi-function programs are now fully supported: `fun name(params): ret { }` with `return`, plus an optional `fun main(): int` (its `return` value becomes the process exit code — verified with `return 42` → status 42) and `fun _start()` for freestanding kernels. `ini main()` is kept as legacy sugar. See `compiler/src/parser.lalrpop` and `compiler/src/codegen.rs`. This also invalidates the "no function calls / no return values" claim here and in §12.
 
 ### Why "Insanity"?
 
@@ -143,6 +158,8 @@ mem     alloc   free    if      else    print
 true    false
 ```
 
+> **UPDATE:** Stale keyword list. The current lexer reserves 25 keywords: the 14 above plus `fun return asm while loop volatile break struct use as with sizeof` (and the `#`/`.` tokens). `true`/`false` are parsed as boolean *literals*, not keywords. See `compiler/src/lexer.rs`.
+
 #### Literals
 
 | Kind | Pattern | Examples | Storage |
@@ -151,6 +168,8 @@ true    false
 | Float | `[0-9]+\.[0-9]+` | `3.14`, `0.5`, `100.0` | f64 (IEEE 754 double precision) |
 | Boolean | `true` | `false` | Stored as i32 (0 or 1) |
 | String | `"[^"]*"` | `"hello"`, `""` | Pointer to null-terminated global constant |
+
+> **UPDATE:** Literals have grown: hex integer literals (`0x…` → i64) are accepted, and string literals are now **unescaped** (`\n`, `\t`, etc. — see `unescape_string` in `compiler/src/lexer.rs`), so the "escape sequences are not processed" claim below is wrong.
 
 **String literals:** Escape sequences are not processed. The bytes between the opening and closing `"` are stored verbatim. To include a newline, embed a literal newline character inside the string:
 
@@ -273,6 +292,8 @@ type :=
   | "void"   // no value (for error recovery only)
 ```
 
+> **UPDATE:** The type grammar is much larger now — full integer family `i8 i16 i32 i64 u8 u16 u32 u64 usize`, `f32 f64`, pointers (`*T`, `*volatile T`), fixed and dynamic arrays (`[...]`), and user `struct` types. See `compiler/src/parser.lalrpop` and `compiler/src/sema.rs`.
+
 #### Priority Rule Syntax
 
 ```
@@ -302,6 +323,8 @@ Insanity has a static, nominal type system with exactly six types:
 | `str` | Pointer to null-terminated char array | `i8*` | 8 bytes (pointer) | 8 bytes |
 | `mem` | Opaque memory pointer (void*) | `i8*` | 8 bytes (pointer) | 8 bytes |
 | `void` | No value (error/ub only) | `void` | 0 bytes | N/A |
+
+> **UPDATE:** "Exactly six types" is obsolete. The type system now also includes `i8 i16 i32 i64 u8 u16 u32 u64 usize f32`, pointer types `*T` / `*volatile T`, array types, and `struct` types. Primitive types still encode to the same LLVM types shown here. See `compiler/src/parser.lalrpop`, `compiler/src/ast.rs`, and `compiler/src/sema.rs`.
 
 #### Type Constraints
 
@@ -364,6 +387,8 @@ var type(dynamic) {
 
 Variables declared in a `var type()` block are scoped to the **enclosing function** (currently always `ini main()`), not to the block itself. The block is purely a grouping construct for the storage class. All `alloca` instructions are placed at the top of the function entry block in the generated LLVM IR, following LLVM convention.
 
+> **UPDATE:** "Currently always `ini main()`" is stale — functions defined with `fun` (and the legacy `ini`) are both supported, and `var type()` blocks scope to whichever function encloses them.
+
 #### Initialization
 
 - **With initializer**: `set x: int = 42;` — the expression is evaluated and stored into the alloca.
@@ -399,6 +424,8 @@ Variables declared in a `var type()` block are scoped to the **enclosing functio
 - Both operands must be `int`. `float` support is reserved for future implementation.
 - Division is signed integer division (truncates toward zero).
 - Division by zero produces the hardware-specific result (typically a trap signal).
+
+> **UPDATE:** Mixed-width integer arithmetic now exists (e.g. `i8`/`i32` promotions), but has a known correctness bug: operands are **zero-extended**, not sign-extended, in `compile_binary_op` (`compiler/src/codegen.rs:1361`/`:1364`, `build_int_z_extend` — includes the `set x:int=-1; if x<0` mis-evaluation and logical-only `>>`). Float arithmetic (`fadd`/`fsub`/`fmul`/`fdiv`) is still not implemented — float binary operators currently fall through and return the LHS, so "float support reserved" remains accurate for now.
 
 **Relational operators** (`<`, `>`, `<=`, `>=`, `==`, `!=`):
 - Both operands must be `int`.
@@ -445,6 +472,8 @@ ini main() {
 ```
 
 Every program must have exactly one `ini main()` function. This is the program entry point. The compiler generates a `define i32 @main()` LLVM function that always returns 0. The `ini` keyword is a fixed marker — it must be exactly `ini`, and the name must be exactly `main`.
+
+> **UPDATE:** Stale. Programs may now define `fun` functions, `fun main(): int` (return value → exit code, e.g. `return 42` → status 42), and `fun _start()` for freestanding builds (`--freestanding`, no libc). `ini main()` remains supported as legacy syntax. The "always returns 0" claim is only true for bare `ini main()`.
 
 #### Variable Blocks (`var type()`)
 
@@ -704,11 +733,15 @@ Source (.insanity)
    Native executable
 ```
 
+> **UPDATE:** The pipeline is unchanged in shape, but there are now two output modes: the libc path above, and the **freestanding** path (`--freestanding`/`--linker`/`--obj`) which emits a bare `.o` linked with `ld`/a custom linker script — this is how the kernel under `kernel/` is built and booted (QEMU PVH; see `docs/KERNEL.md`). `main.rs` also resolves `use` library imports from `lib/` (see §5.2 for `INSANITY_LIB`).
+
 The compiler runs as a sequence of phases with no intermediate representation beyond the AST. There is no optimization pass, no IR transformation, and no multi-stage compilation.
 
 ### 4.2 Phase 1: Lexing
 
 **Source file:** `compiler/src/lexer.rs` (186 lines)
+
+> **UPDATE:** Now 281 lines, and the `Token` enum below is missing 11 keywords (`fun return asm while loop volatile break struct use as with`) plus `#` and `.` tokens.
 
 The lexer uses the [Logos](https://docs.rs/logos/0.16) library, a zero-allocation, regex-based tokeniser that produces a `Token` enum.
 
@@ -756,6 +789,8 @@ Key details:
 **Source file:** `compiler/src/parser.lalrpop` (264 lines)  
 **Generator:** LALRPOP 0.23
 
+> **UPDATE:** Now 577 lines. The grammar structure below is outdated — `Stmt` has ~20 alternatives (adds `fun`, `return`, `struct`, `use`, `asm`, `while`, `loop`, `break`, attribute/annotated forms, etc.), expression grammar adds function calls, `sizeof`, indexing, unary/deref, field access, precedence levels for `!`/`#`, and `Expr`/`Type` support far more variants than shown.
+
 The grammar is a context-free LALR(1) grammar. LALRPOP generates a deterministic parser from the `.lalrpop` file at build time (via `build.rs`).
 
 #### Grammar Structure
@@ -799,6 +834,8 @@ This approach avoids LALR(1) conflicts that would arise from operator-precedence
 #### AST (Abstract Syntax Tree)
 
 **Source file:** `compiler/src/ast.rs` (147 lines)
+
+> **UPDATE:** Now 304 lines. The AST dump below is incomplete: `Stmt` adds `Fun`, `Return`, `StructDef`, `Use`, `Asm`, `While`, `Loop`, `Break`, attributes, and more; `Expr` adds calls, `sizeof`, indexing, deref, unary ops, and field access; `Type` adds integer/pointer/array kinds; `StructDef` has optional `packed`/`aligned`/`section`/`interrupt`/`naked` attributes.
 
 ```rust
 pub struct Program {
@@ -845,6 +882,8 @@ pub type Span = (usize, usize);
 ### 4.4 Phase 3: Semantic Analysis
 
 **Source files:** `compiler/src/sema.rs` (320 lines), `compiler/src/symbol.rs` (58 lines), `compiler/src/error.rs` (58 lines)
+
+> **UPDATE:** Line counts are now `sema.rs` 654, `symbol.rs` 69, `error.rs` 58. The analyzer additionally handles `fun` declarations/params, `return` type checking, structs, pointers, arrays, `use` imports (via `main.rs`), and freestanding validation.
 
 The semantic analyzer performs three passes on the AST (merged into a single traversal):
 
@@ -918,6 +957,8 @@ The `pretty_print` method formats diagnostics with source context:
 ### 4.5 Phase 4: Code Generation
 
 **Source file:** `compiler/src/codegen.rs` (558 lines)
+
+> **UPDATE:** Now 1654 lines. It additionally codegens `fun` calls + args/returns, struct allocation/field access, pointer arithmetic/deref, arrays, `while`/`loop`, `asm`, `sizeof`, attributes, string constants/unescaping, and the freestanding path for `kernel/`.
 
 The code generator uses [inkwell](https://docs.rs/inkwell/0.9) (safe Rust bindings for LLVM 22) to emit LLVM IR. It maintains:
 
@@ -1072,6 +1113,8 @@ insane --f source.insanity --b output   # compile → output binary
 insane --help                           # print help
 ```
 
+> **UPDATE:** The modern CLI also has freestanding/linker flags used for the kernel: `insane --f <file> --freestanding --linker kernel.ld -o kernel.elf` and `insane --f <file> --obj out.o` (emit bare object). See `compiler/src/main.rs`.
+
 #### Legacy CLI
 
 ```bash
@@ -1093,6 +1136,9 @@ insanity help                                  # print help
 | Variable | Description | Default |
 |----------|-------------|---------|
 | `INSANITY_STD` | Path to the `std/` directory containing `io.o` and `mem.o` | Auto-detected (see below) |
+| `INSANITY_LIB` | Path to the `lib/` directory containing `.insanity` library modules for `use` imports | Auto-detected (see below) |
+
+> **UPDATE:** `INSANITY_LIB` is the new knob for `use`-import resolution (added when the old hard-coded `/home/aarav/Insanity/lib/` fallback was removed from `compiler/src/main.rs`).
 
 ### 5.3 std/ Path Resolution
 
@@ -1105,11 +1151,15 @@ The compiler searches for the `std/` directory in the following order:
 5. **Current working directory** — A `std/` subdirectory in CWD.
 6. **Failure** — If none found, the compiler prints an error and exits.
 
+> **UPDATE:** Library `lib/` resolution for `use` works the same way with `INSANITY_LIB`: env var → CWD `lib/` and `../lib/` → binary-relative `lib/`, `../lib/`, `../../lib/` → `$HOME/.local/share/insanity/lib/` → error if not found (see `load_library` in `compiler/src/main.rs`).
+
 ---
 
 ## 6. Standard Library
 
 The standard library consists of two C source files, compiled to `.o` objects that are linked into every Insanity binary. The library wrapping functions are not directly callable from Insanity (since user-defined function calls are not yet implemented), but they serve as the bedrock for the compiler's own intrinsic operations.
+
+> **UPDATE:** Stale. User-defined `fun` calls are implemented, so `std/io.*` and `std/mem.*` *are* callable now; the compiler still emits direct `printf`/`malloc`/`free` for `print`/`mem alloc`/`mem free`. Also, the freestanding world has its own pure-Insanity standard library under `lib/` (`std/`, `arch/`, `dev/`, `ds/`, `fs/`, `kern/`, `net/` — see `docs/LIBS.md`); this section describes only the C runtime objects `std/io.o`/`std/mem.o` used by libc builds.
 
 ### 6.1 I/O Library (`std/io`)
 
@@ -1143,6 +1193,8 @@ The compiler currently emits direct calls to `malloc` and `free` rather than wra
 ---
 
 ## 7. Examples
+
+> **UPDATE:** These examples are all legacy `ini main()` programs and still compile/run as shown, but they no longer demonstrate the current language — see `lib/` and `kernel/` for modern `fun`-based code (and `examples/` + `tests/` in the repo for more). The example files themselves were verified in this repo state: `hello`, `sum` (5050), `mem` (5050) all run.
 
 ### 7.1 Hello World
 
@@ -1319,6 +1371,8 @@ allocated 10 KB for Insanity: limit is positive
 
 The AST is defined in `compiler/src/ast.rs`. Key structural properties:
 
+> **UPDATE:** The table below is the MVP AST; `ast.rs` is now 304 lines and the real node set is much bigger — `Stmt::Fun`, `Stmt::Return`, `Stmt::StructDef`, `Stmt::Use`, `Stmt::Asm`, `Stmt::While`/`Stmt::Loop`/`Stmt::Break`, attribute-wrapped forms, plus call/index/deref/sizeof/unary expressions and pointer/array integer types. `Program` no longer carries `has_main`. Treat this table as historical.
+
 | Node | Fields | Parent |
 |------|--------|--------|
 | `Program` | `stmts: Vec<Stmt>`, `has_main: bool` | Root |
@@ -1358,6 +1412,8 @@ The compiler always generates three basic blocks: `then`, `else`, and `merge`. E
 #### Function Return
 
 All `main` functions return `i32 0` regardless of program behavior. There is no way for an Insanity program to specify an exit code.
+
+> **UPDATE:** Stale. `fun main(): int { ... return N; }` now propagates `N` to the process exit status (verified: `return 42` → `$? == 42`). Bare `ini main()` still always returns 0.
 
 ### 8.3 Diagnostic System
 
@@ -1404,6 +1460,8 @@ Scope boundaries:
 - `var type(...)` blocks → enter a new scope.
 - `if` / `else` blocks → enter new scopes.
 - Standalone `{ }` blocks → enter new scopes.
+
+> **UPDATE:** Stale in spirit — symbol tables now also track global constants, function names, `fun` parameters, and `struct` definitions; see `compiler/src/symbol.rs` (69 lines) and `compiler/src/sema.rs`.
 
 ---
 
@@ -1535,18 +1593,20 @@ Insanity/
 
 **File size summary:**
 
+> **UPDATE:** The file sizes below are the MVP numbers; the compiler is now ~4,271 lines. Current `wc -l`: `codegen.rs` 1654, `main.rs` 657, `sema.rs` 654, `parser.lalrpop` 577, `lexer.rs` 281, `ast.rs` 304, `symbol.rs` 69, `error.rs` 58. The repo also gained `lib/` (30 freestanding Insanity modules), `kernel/` (boot32.S, kernel.insanity, kernel.ld), `tests/`, `examples/`, and the `docs/` files below.
+
 | File | Lines | Purpose |
 |------|-------|---------|
-| `codegen.rs` | 558 | Largest file — LLVM IR emission |
-| `main.rs` | 327 | CLI, pipeline orchestration, linker |
-| `sema.rs` | 320 | Semantic analysis, type checking |
-| `parser.lalrpop` | 264 | LALR(1) grammar specification |
-| `lexer.rs` | 186 | Tokeniser |
-| `ast.rs` | 147 | AST type definitions |
+| `codegen.rs` | 1654 | LLVM IR emission (functions, structs, pointers, arrays, freestanding) |
+| `main.rs` | 657 | CLI, pipeline orchestration, linker, `use` import resolution |
+| `sema.rs` | 654 | Semantic analysis, type checking, mem rules |
+| `parser.lalrpop` | 577 | LALR(1) grammar specification |
+| `lexer.rs` | 281 | Tokeniser |
+| `ast.rs` | 304 | AST type definitions |
 | `error.rs` | 58 | Diagnostic formatting |
-| `symbol.rs` | 58 | Symbol table |
+| `symbol.rs` | 69 | Symbol table |
 
-**Total compiler source: ~1,918 lines of Rust + 264 lines of LALRPOP grammar.**
+**Total compiler source: ~4,271 lines of Rust + 577 lines of LALRPOP grammar.**
 
 ---
 
@@ -1576,6 +1636,8 @@ The project follows a phased build plan detailed in `ROADMAP.md`, with the kerne
 | Phase 4e | LLVM optimisation passes | ⬜ Not started |
 | Phase 7 | Test suite (unit + integration) | ⬜ Not started |
 | Phase 8 | Extensions: loops, functions, pointers, arrays, structs | ⬜ Future |
+
+> **UPDATE:** Phase 8 is effectively **done** — `fun` functions, `return`, `while`, `loop`, pointers (`*T`, `*volatile T`), arrays, `struct`, `asm`, `use` imports, attributes, and freestanding kernel builds are all implemented (see `docs/v2_PLAN.md`, `docs/KERNEL.md`, `docs/LIBS.md`). What remains: optimisation passes (4e) and a real test harness (7).
 
 ### Milestones Achieved
 
@@ -1611,6 +1673,8 @@ The project follows a phased build plan detailed in `ROADMAP.md`, with the kerne
 | `set x: int;` without var block | Supported both in and out of var type blocks | Flexibility; standalone declarations are convenient |
 | Multi-threading | Not implemented | Beyond MVP scope |
 
+> **UPDATE:** Two rows are obsolete: "Exactly one `ini main()`" (multiple `fun` functions + `fun main`/`fun _start` now supported) and "Implicit `return 0`" (`return expr` is implemented and `fun main(): int` exit codes propagate). Rows below this marker remain accurate for the MVP path.
+
 ### Design Choices
 
 1. **Zero runtime**: No CRT startup code beyond what `cc` provides. The `_start` entry point is provided by the C runtime, which calls `main`.
@@ -1623,7 +1687,11 @@ The project follows a phased build plan detailed in `ROADMAP.md`, with the kerne
 
 5. **Single function only**: User-defined functions would require a calling convention, stack frame management, parameter passing, and return value handling. These are deferred to Phase 8.
 
+> **UPDATE:** Obsolete — user functions, parameters, calls, and return values are implemented (addressed in §13/§11, `compiler/src/codegen.rs`).
+
 6. **No `while`/`for` loops**: Loop constructs require LLVM `br` back-edges and PHI nodes for induction variables. Deferred to Phase 8.
+
+> **UPDATE:** Obsolete — `while` and `loop` (+ `break`) are implemented. `for` is not (still sugar only).
 
 7. **LALRPOP over hand-written parser**: LALRPOP's LALR(1) algorithm provides unambiguous grammar specification with conflict detection at compile time. A hand-written recursive descent parser would be more flexible but more error-prone.
 

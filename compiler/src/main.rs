@@ -271,13 +271,30 @@ fn lib_dir(path: &str, base_dir: &Option<String>) -> String {
     base_dir.clone().unwrap_or_default()
 }
 
-fn load_library(path: &str, _base_dir: &Option<String>) -> Result<ast::Program, ()> {
-    // Search paths: ./lib/, ../lib/, and absolute from project root
-    let candidates = vec![
-        format!("lib/{}.insanity", path),
-        format!("../lib/{}.insanity", path),
-        format!("/home/aarav/Insanity/lib/{}.insanity", path),
-    ];
+fn load_library(path: &str, base_dir: &Option<String>) -> Result<ast::Program, ()> {
+    let mut candidates = Vec::new();
+    if let Some(dir) = base_dir {
+        if !dir.is_empty() {
+            candidates.push(format!("{}/{}.insanity", dir, path));
+        }
+    }
+    if let Ok(dir) = env::var("INSANITY_LIB") {
+        if Path::new(&dir).exists() {
+            candidates.push(format!("{}/{}.insanity", dir, path));
+        }
+    }
+    candidates.push(format!("lib/{}.insanity", path));
+    candidates.push(format!("../lib/{}.insanity", path));
+    if let Ok(exe_path) = env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            candidates.push(exe_dir.join("lib").join(format!("{}.insanity", path)).to_string_lossy().to_string());
+            candidates.push(exe_dir.join("../lib").join(format!("{}.insanity", path)).to_string_lossy().to_string());
+            candidates.push(exe_dir.join("../../lib").join(format!("{}.insanity", path)).to_string_lossy().to_string());
+        }
+    }
+    if let Ok(home) = env::var("HOME") {
+        candidates.push(Path::new(&home).join(".local").join("share").join("insanity").join("lib").join(format!("{}.insanity", path)).to_string_lossy().to_string());
+    }
 
     let source = candidates.iter()
         .find_map(|c| fs::read_to_string(c).ok())
